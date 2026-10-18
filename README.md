@@ -56,6 +56,69 @@
 - Keep ExcalidrawZ's Native integrations on the same owning window: PDF actions, selection notifications, pointer observation, dropped library handoff, and Native eyedropper requests use `app.ownerWindow` / `this.ownerWindow`, preserving the bridge in the Native WebView while remaining safe for cross-document mounts.
 - Cover iframe-owned constructors, events, portals, fonts, canvas creation, and cleanup in `packages/common/src/utils.test.ts` line 19-48 and `packages/excalidraw/tests/crossDocument.test.tsx` line 14-147.
 
+### Native Image Paste Preflight
+
+HEIC/HEIF are not added to Excalidraw's supported image formats. Native may convert otherwise unsupported clipboard images into standard SDR PNG, including the WKWebView case where a paste reports `types: ["Files"]` but both `items` and `files` are empty. The previous WebKit-only HEIC/HEIF whitelist, UA detection, normalization/resize exceptions, and temporary paste diagnostics are removed.
+
+After helper readiness, opt in only when the Native request handler is installed:
+
+```js
+window.excalidrawZHelper.setNativePasteEnabled(true);
+```
+
+Web sends the following through `window.webkit.messageHandlers.excalidrawZ.postMessage`:
+
+```json
+{
+  "event": "requestNativePaste",
+  "data": {
+    "requestId": "generated-unique-id",
+    "reason": "empty-files",
+    "types": ["Files"],
+    "files": []
+  }
+}
+```
+
+`reason` is `"empty-files"` or `"unsupported-image"`. When files are visible, `files` contains metadata only: `{ "name": "capture.heic", "mimeType": "image/heic", "size": 12345 }`. The request does not transfer original image bytes. Native should promptly snapshot the system clipboard and perform any conversion on that snapshot, not read a potentially changed clipboard after background conversion has begun.
+
+Native must send exactly one final result using the matching `requestId`:
+
+```js
+const helper = window.excalidrawZHelper;
+// Conversion succeeded. Return every image intended for this paste, in order.
+helper.completeNativePaste({
+  requestId,
+  status: "success",
+  images: [
+    {
+      mimeType: "image/png",
+      dataURL: "data:image/png;base64,...",
+      name: "clipboard.png", // optional
+    },
+  ],
+});
+
+// Alternative: Native does not handle this clipboard content.
+helper.completeNativePaste({ requestId, status: "unhandled" });
+
+// Alternative: Native attempted handling but conversion failed.
+helper.completeNativePaste({
+  requestId,
+  status: "error",
+  message: "Image conversion failed.",
+});
+```
+
+- This is one request and one final response, not a separate accept/complete handshake. `unhandled` resumes Excalidraw's original behavior, including its unsupported-type error. `error`, invalid PNG results, and the fixed 15-second timeout show an error without retrying or silently falling back. Return `unhandled` promptly when Native has no suitable image; do not leave a request unanswered.
+- `success.images` must be nonempty. Return actual PNG bytes with `mimeType: "image/png"` and the base64 data-URL prefix shown above, not a file URL, JPEG, or original HEIC bytes with a changed MIME label. For HDR sources, Native is responsible for HDR-to-SDR tone mapping, sRGB color conversion, orientation, alpha, and preserving bitmap resolution without unnecessary resizing. Returning PNG alone does not imply tone mapping. The regular editor resizing/file-size limits still apply after conversion.
+- `completeNativePaste` returns `{ accepted: true }` when a matching valid result is consumed, not when the image has finished rendering. Unknown, duplicate, expired, invalid, or cancelled results return `{ accepted: false, reason }`. Invalid results also settle the pending paste as an error. Native must not separately insert the image, synthesize another paste/drop, or call `loadImageBuffer`; JS inserts the returned files once through the existing image/selection/undo path.
+- Enabled requests occur only for unsupported image files (including HEIC/HEIF names without a usable MIME type) or otherwise empty file pastes. Supported images, text, Excalidraw elements, mixed HTML content without an unsupported file, plain paste, and existing parse errors retain their original paths. The image tool must be enabled and the existing editor focus/interaction guards must pass. This does not add HEIC support to file opening, dropping, or the file picker.
+- Capture event types, file identity, and scene coordinates before awaiting. Native replies insert at that original scene position even if the pointer or camera moves. A newer paste, scene reset, Native file-load start, `clearCanvas`, unmount, capability disable, or changed `currentFileId` invalidates the old request. Late results cannot insert into a new document. No extra public Excalidraw API or core image format is added.
+- Bridge implementation: `excalidraw-app/excalidrawZ/nativePaste.ts` line 11 (document/request lifetime), line 99 (preflight), and line 197 (completion/PNG validation). Public helper exports: `excalidraw-app/excalidrawZ/index.js` line 678; TypeScript contract: `packages/excalidraw/global.d.ts` line 61 and line 140. Core hooks: `packages/excalidraw/components/App.tsx` line 4910 (optional saved position), line 5107 (preflight), and the one-line reset/unmount/import invalidations. Native load/clear invalidation: `excalidraw-app/excalidrawZ/load+save.js` line 223 and `excalidraw-app/excalidrawZ/clearCanvas.js` line 38.
+- Upstream integration is limited to two core production files: `packages/excalidraw/components/App.tsx` line 443 imports the bridge, line 5107 integrates the preflight, line 4910 preserves the insertion position, and lines 3818/4167/13632 invalidate pending requests on reset/unmount/import; `packages/excalidraw/global.d.ts` line 61 and line 140 declare only ExcalidrawZ-specific bridge types/APIs. Request state, Native messaging, timeout handling, and PNG validation remain in `excalidraw-app/excalidrawZ/nativePaste.ts`. The official format registry, clipboard parser, renderer, image decoder, and public `ExcalidrawImperativeAPI` are unchanged; converted PNGs reuse the existing insertion/undo behavior.
+- Tests: `excalidraw-app/excalidrawZ/nativePaste.test.ts` line 74 covers opt-in, ordinary clipboard paths, unsupported formats, PNG validation, success/decline/errors/timeouts, ownership, cancellation, stale/duplicate replies, and reply/reset races. `packages/excalidraw/tests/image.test.tsx` line 189 covers the real paste-to-image integration, saved scene position, file data, one-step undo/redo, error fallback, and reset/clear/file-change cancellation. Native clipboard reading and HDR conversion require App-side integration testing.
+
 ### Native Local Viewer
 
 The Native Viewer uses its own plain WebSocket connection, separate from the editor's online collaboration connection. The App supplies the transport URL and relays opaque text messages between an editor and Viewer in the same session. The Web module owns protocol version 1; Native does not need to encode scenes, convert camera coordinates, or implement element merging.

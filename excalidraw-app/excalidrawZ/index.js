@@ -1,4 +1,5 @@
 import "./clipboard";
+import { completeNativePaste, setNativePasteEnabled } from "./nativePaste";
 import {
   connectPencil,
   getPointerInputPolicy,
@@ -672,6 +673,10 @@ window.excalidrawZHelper = {
   getNativeEyeDropperEnabled,
   completeNativeEyeDropper,
   _requestNativeEyeDropper: requestNativeEyeDropper,
+
+  // Native image paste preflight (opt-in)
+  setNativePasteEnabled,
+  completeNativePaste,
 
   getAllMedias,
   insertMedias,

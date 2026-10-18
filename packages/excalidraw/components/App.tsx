@@ -441,6 +441,12 @@ import {
 } from "../actions/colorTargets";
 
 import { waitForExcalidrawZSceneReady } from "../../../excalidraw-app/excalidrawZ/sceneReady";
+import {
+  cancelNativePasteRequests,
+  captureNativePasteContext,
+  isNativePasteCurrent,
+  preflightNativePaste,
+} from "../../../excalidraw-app/excalidrawZ/nativePaste";
 
 import ConvertElementTypePopup, {
   getConversionTypeFromElements,
@@ -3809,6 +3815,7 @@ class App extends React.Component<AppProps, AppState> {
    */
   private resetScene = withBatchedUpdates(
     (opts?: { resetLoadingState: boolean }) => {
+      cancelNativePasteRequests(this);
       this.elementRenderOverrides = new Map();
       this.elementRenderOffsets = new Map();
       this.scene.replaceAllElements([]);
@@ -4157,6 +4164,7 @@ class App extends React.Component<AppProps, AppState> {
   }
 
   public componentWillUnmount() {
+    cancelNativePasteRequests(this);
     // we're recreating the api object reference so that the
     // <ExcalidrawAPIContext.Provider/> picks up on it
     this.api = { ...this.api, isDestroyed: true };
@@ -4899,14 +4907,17 @@ class App extends React.Component<AppProps, AppState> {
     data: ClipboardData,
     dataTransferFiles: ParsedDataTransferFile[],
     isPlainPaste: boolean,
+    scenePosition?: { x: number; y: number },
   ) {
-    const { x: sceneX, y: sceneY } = viewportCoordsToSceneCoords(
-      {
-        clientX: this.viewport.lastPosition.x,
-        clientY: this.viewport.lastPosition.y,
-      },
-      this.state,
-    );
+    const { x: sceneX, y: sceneY } =
+      scenePosition ??
+      viewportCoordsToSceneCoords(
+        {
+          clientX: this.viewport.lastPosition.x,
+          clientY: this.viewport.lastPosition.y,
+        },
+        this.state,
+      );
 
     // ------------------- Error -------------------
     if (data.errorMessage) {
@@ -5093,6 +5104,18 @@ class App extends React.Component<AppProps, AppState> {
       // must be called in the same frame (thus before any awaits) as the paste
       // event else some browsers (FF...) will clear the clipboardData
       // (something something security)
+      const nativePasteContext = captureNativePasteContext(
+        this,
+        this.ownerDocument,
+        event,
+      );
+      const pastePosition = viewportCoordsToSceneCoords(
+        {
+          clientX: this.viewport.lastPosition.x,
+          clientY: this.viewport.lastPosition.y,
+        },
+        this.state,
+      );
       const dataTransferList = await parseDataTransferEvent(event);
 
       const filesList = dataTransferList.getFiles();
@@ -5109,7 +5132,34 @@ class App extends React.Component<AppProps, AppState> {
         }
       }
 
-      await this.insertClipboardContent(data, filesList, isPlainPaste);
+      const nativePaste =
+        nativePasteContext && this.isToolSupported("image")
+          ? await preflightNativePaste(
+              nativePasteContext,
+              data,
+              filesList,
+              isPlainPaste,
+            )
+          : null;
+      if (
+        nativePasteContext &&
+        (!isNativePasteCurrent(nativePasteContext) ||
+          this.unmounted ||
+          !this.isInteractionEnabled() ||
+          (nativePaste?.status === "success" && this.state.viewModeEnabled))
+      ) {
+        return;
+      }
+      if (nativePaste?.status === "error") {
+        this.setState({ errorMessage: nativePaste.message });
+        return;
+      }
+      await this.insertClipboardContent(
+        nativePaste?.status === "success" ? {} : data,
+        nativePaste?.status === "success" ? nativePaste.files : filesList,
+        isPlainPaste,
+        nativePaste?.status === "success" ? pastePosition : undefined,
+      );
 
       this.setActiveTool(
         { type: this.state.preferredSelectionTool.type },
@@ -13579,6 +13629,7 @@ class App extends React.Component<AppProps, AppState> {
     fileHandle: FileSystemFileHandle | null,
     insertPosition?: { clientX: number; clientY: number },
   ) => {
+    cancelNativePasteRequests(this);
     file = await normalizeFile(file);
     try {
       const elements = this.scene.getElementsIncludingDeleted();

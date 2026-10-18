@@ -7,6 +7,7 @@ import {
 import { sendMessage } from "./message";
 import { getRelativeFiles } from "./indexdb+";
 import { getReferencedFiles } from "./referencedFiles";
+import { cancelNativePasteRequests } from "./nativePaste";
 
 const getAPI = () => window.excalidrawZHelper?._api;
 
@@ -219,6 +220,7 @@ const loadSerializedFile = async ({
 }) => {
   const startedAt = Date.now();
   const request = registerFileLoadRequest({ requestId, fileId, startedAt });
+  cancelNativePasteRequests();
   const endStateChangeSuppression =
     window.excalidrawZHelper?._beginStateChangeSuppression?.();
 

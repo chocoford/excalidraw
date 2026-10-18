@@ -1,3 +1,5 @@
+import { cancelNativePasteRequests } from "./nativePaste";
+
 const getAPI = () => window.excalidrawZHelper?._api;
 
 const isObject = (value) =>
@@ -32,6 +34,8 @@ export const clearCanvas = async (options = {}) => {
   }
 
   const shouldClearHistory = options.clearHistory === true;
+
+  cancelNativePasteRequests();
 
   api.updateScene({
     elements: [],

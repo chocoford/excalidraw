@@ -58,6 +58,15 @@ type ExcalidrawZNativeEyeDropperResult =
       altKey: boolean;
     };
 
+type ExcalidrawZNativePasteCompletion = { requestId: string } & (
+  | { status: "unhandled" }
+  | { status: "error"; message: string }
+  | {
+      status: "success";
+      images: { mimeType: "image/png"; dataURL: string; name?: string }[];
+    }
+);
+
 interface Window {
   __excalidrawZLocalViewer?: boolean;
   ClipboardItem: any;
@@ -128,6 +137,11 @@ interface Window {
       enabled: boolean;
     };
     getNativeEyeDropperEnabled?: () => boolean;
+    setNativePasteEnabled?: (enabled: boolean) => { enabled: boolean };
+    completeNativePaste?: (result: ExcalidrawZNativePasteCompletion) => {
+      accepted: boolean;
+      reason?: string;
+    };
     completeNativeEyeDropper?: (result: {
       requestId: string;
       color?: string;
