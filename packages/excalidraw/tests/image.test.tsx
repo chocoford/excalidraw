@@ -233,10 +233,14 @@ describe("image insertion", () => {
       ],
     });
 
+    // The scoped renderer also creates an image for the pending placeholder.
+    const setupNativeImageTest = () =>
+      setupImageTest([DEER_IMAGE_DIMENSIONS, DEER_IMAGE_DIMENSIONS]);
+
     it.each(["empty-files", "unsupported-image"])(
       "inserts the native PNG once for %s and supports one-step undo",
       async (reason) => {
-        await setupImageTest([DEER_IMAGE_DIMENSIONS]);
+        await setupNativeImageTest();
         paste(
           reason === "unsupported-image"
             ? new File(["heic"], "capture.heic", { type: "image/heic" })
@@ -269,7 +273,7 @@ describe("image insertion", () => {
     );
 
     it("retains the original scene position while the pointer and camera move", async () => {
-      await setupImageTest([DEER_IMAGE_DIMENSIONS]);
+      await setupNativeImageTest();
       const mouse = new Pointer("mouse");
       mouse.moveTo(240, 260);
       const position = viewportCoordsToSceneCoords(
@@ -283,7 +287,11 @@ describe("image insertion", () => {
       completeNativePaste(await pngResult(getRequest().requestId));
       await waitFor(() => {
         const [image] = h.app.api.getSceneElements();
-        expect(image).toBeDefined();
+        expect(image).toMatchObject({
+          type: "image",
+          fileId: expect.any(String),
+          ...DEER_IMAGE_DIMENSIONS,
+        });
         expect(image.x + image.width / 2).toBeCloseTo(position.x);
         expect(image.y + image.height / 2).toBeCloseTo(position.y);
       });
