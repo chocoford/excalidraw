@@ -138,6 +138,7 @@ import { FileStatusStore } from "./data/fileStatusStore";
 import {
   importFromLocalStorage,
   importUsernameFromLocalStorage,
+  isNativeSceneStorageEnabled,
 } from "./data/localStorage";
 
 import { loadFilesFromFirebase } from "./data/firebase";
@@ -251,42 +252,53 @@ const shareableLinkConfirmDialog = {
 const initializeScene = async (opts: {
   collabAPI: CollabAPI | null;
   excalidrawAPI: ExcalidrawImperativeAPI;
+  preserveCurrentSceneOnFallback?: boolean;
 }): Promise<
   { scene: ExcalidrawInitialDataState | null } & (
     | { isExternalScene: true; id: string; key: string }
     | { isExternalScene: false; id?: null; key?: null }
   )
 > => {
+  const { preserveCurrentSceneOnFallback } = opts;
   const searchParams = new URLSearchParams(window.location.search);
-  const id = searchParams.get("id");
+  const id = !preserveCurrentSceneOnFallback && searchParams.get("id");
   const jsonBackendMatch = window.location.hash.match(
     /^#json=([a-zA-Z0-9_-]+),([a-zA-Z0-9_-]+)$/,
   );
   const externalUrlMatch = window.location.hash.match(/^#url=(.*)$/);
+  let roomLinkData = getCollaborationLinkData(window.location.href);
+  const isExternalScene = !!(id || jsonBackendMatch || roomLinkData);
+
+  if (preserveCurrentSceneOnFallback && !isExternalScene && !externalUrlMatch) {
+    return { scene: null, isExternalScene: false };
+  }
 
   const localDataState = importFromLocalStorage();
 
-  let scene: Omit<
-    RestoredDataState,
-    // we're not storing files in the scene database/localStorage, and instead
-    // fetch them async from a different store
-    "files"
-  > & {
-    scrollToContent?: boolean;
-  } = {
-    elements: restoreElements(localDataState?.elements, null, {
-      repairBindings: true,
-      deleteInvisibleElements: true,
-    }),
-    appState: restoreAppState(localDataState?.appState, null),
-  };
+  let scene:
+    | (Omit<
+        RestoredDataState,
+        // we're not storing files in the scene database/localStorage, and instead
+        // fetch them async from a different store
+        "files"
+      > & { scrollToContent?: boolean })
+    | null = preserveCurrentSceneOnFallback
+    ? null
+    : {
+        elements: restoreElements(localDataState?.elements, null, {
+          repairBindings: true,
+          deleteInvisibleElements: true,
+        }),
+        appState: restoreAppState(localDataState?.appState, null),
+      };
+  const currentElements = preserveCurrentSceneOnFallback
+    ? opts.excalidrawAPI.getSceneElements()
+    : scene?.elements;
 
-  let roomLinkData = getCollaborationLinkData(window.location.href);
-  const isExternalScene = !!(id || jsonBackendMatch || roomLinkData);
   if (isExternalScene) {
     if (
       // don't prompt if scene is empty
-      !scene.elements.length ||
+      !currentElements?.length ||
       // don't prompt for collab scenes because we don't override local storage
       roomLinkData ||
       // otherwise, prompt whether user wants to override current scene
@@ -298,23 +310,29 @@ const initializeScene = async (opts: {
           jsonBackendMatch[2],
         );
 
-        scene = {
-          elements: bumpElementVersions(
-            restoreElements(imported.elements, null, {
-              repairBindings: true,
-              deleteInvisibleElements: true,
-            }),
-            localDataState?.elements,
-          ),
-          appState: restoreAppState(
-            imported.appState,
-            // local appState when importing from backend to ensure we restore
-            // localStorage user settings which we do not persist on server.
-            localDataState?.appState,
-          ),
-        };
+        if (!preserveCurrentSceneOnFallback || imported.elements) {
+          scene = {
+            elements: bumpElementVersions(
+              restoreElements(imported.elements, null, {
+                repairBindings: true,
+                deleteInvisibleElements: true,
+              }),
+              preserveCurrentSceneOnFallback
+                ? currentElements
+                : localDataState.elements,
+            ),
+            appState: restoreAppState(
+              imported.appState,
+              // local appState when importing from backend to ensure we restore
+              // localStorage user settings which we do not persist on server.
+              localDataState.appState,
+            ),
+          };
+        }
       }
-      scene.scrollToContent = true;
+      if (scene) {
+        scene.scrollToContent = true;
+      }
       if (!roomLinkData) {
         window.history.replaceState({}, APP_NAME, window.location.origin);
       }
@@ -343,7 +361,7 @@ const initializeScene = async (opts: {
       const request = await fetch(window.decodeURIComponent(url));
       const data = await loadFromBlob(await request.blob(), null, null);
       if (
-        !scene.elements.length ||
+        !currentElements?.length ||
         (await openConfirmModal(shareableLinkConfirmDialog))
       ) {
         return { scene: data, isExternalScene };
@@ -594,11 +612,12 @@ const ExcalidrawWrapper = () => {
                 });
               });
           }
-          // on fresh load, clear unused files from IDB (from previous
-          // session)
-          LocalData.fileStorage.clearObsoleteFiles({
-            currentFileIds: fileIds,
-          });
+          // The Native document isn't loaded yet, so its file IDs are unknown.
+          if (!isNativeSceneStorageEnabled()) {
+            LocalData.fileStorage.clearObsoleteFiles({
+              currentFileIds: fileIds,
+            });
+          }
         }
       }
     },
@@ -632,10 +651,25 @@ const ExcalidrawWrapper = () => {
         ) {
           collabAPI.stopCollaboration(false);
         }
-        excalidrawAPI.updateScene({ appState: { isLoading: true } });
+        const nativeSceneStorage = isNativeSceneStorageEnabled();
+        if (!nativeSceneStorage) {
+          excalidrawAPI.updateScene({ appState: { isLoading: true } });
+        }
 
-        initializeScene({ collabAPI, excalidrawAPI }).then((data) => {
+        initializeScene({
+          collabAPI,
+          excalidrawAPI,
+          preserveCurrentSceneOnFallback: nativeSceneStorage,
+        }).then((data) => {
           if (isLocalViewer()) {
+            return;
+          }
+          if (nativeSceneStorage && !data.scene?.elements) {
+            if (data.scene?.appState?.errorMessage) {
+              excalidrawAPI.updateScene({
+                appState: { errorMessage: data.scene.appState.errorMessage },
+              });
+            }
             return;
           }
           loadImages(data);
@@ -661,7 +695,10 @@ const ExcalidrawWrapper = () => {
         ((collabAPI && !collabAPI.isCollaborating()) || isCollabDisabled)
       ) {
         // don't sync if local state is newer or identical to browser state
-        if (isBrowserStorageStateNewer(STORAGE_KEYS.VERSION_DATA_STATE)) {
+        if (
+          !isNativeSceneStorageEnabled() &&
+          isBrowserStorageStateNewer(STORAGE_KEYS.VERSION_DATA_STATE)
+        ) {
           const localDataState = importFromLocalStorage();
           const username = importUsernameFromLocalStorage();
           setLangCode(getPreferredLanguage());
