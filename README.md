@@ -35,7 +35,9 @@
 
 - Disable `Sitemap` plugin in `excalidraw-app/vite.config.mts` at line 57-63.
 
-- Directly open url on click icon: `packages/excalidraw/components/App.tsx` line 7518-7525.
+- Open element-link icons with the complete URL in the first `ownerWindow.open(url, target, "noopener,noreferrer")` call at `packages/excalidraw/components/App.tsx` line 6823-6824. Do not open a blank window and then assign `location`: Native must receive custom schemes such as `things:///` immediately, even when no window object is returned. Preserve URL normalization, local/external targets, and `onLinkOpen` cancellation. Regression coverage: `packages/excalidraw/tests/linkNavigation.test.tsx` line 44 (custom scheme, HTTPS, and local links with a null window return) and line 64 (cancelled default navigation).
+
+- Match link-icon backgrounds to the canvas's displayed color with `applyDarkModeFilter` in `packages/excalidraw/renderer/staticScene.ts` line 281. The existing icon cache uses this final color, so light/dark themes do not share a white-background bitmap; custom backgrounds and transparency are preserved. SVG strokes, link hit areas, navigation, and image inversion behavior are unchanged. Coverage in `packages/excalidraw/tests/renderCaches.test.ts` line 210 verifies external/internal links, light/dark custom colors, theme-switch cache reuse, and transparent backgrounds.
 
 - Support dark `exportToBlob`: `packages/utils/export.ts` line 126-134.
 

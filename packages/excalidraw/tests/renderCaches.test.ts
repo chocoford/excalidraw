@@ -2,6 +2,7 @@
 
 import { RoughCanvas } from "roughjs/bin/canvas";
 
+import { applyDarkModeFilter, isTransparent, THEME } from "@excalidraw/common";
 import { newElement } from "@excalidraw/element";
 
 import { vi } from "vitest";
@@ -71,10 +72,12 @@ const makeConfig = (
     scale,
     renderEnvironment,
     canvas = makeScene(),
+    appState: state = appState,
   }: {
     scale: number;
     renderEnvironment: RenderEnvironment;
     canvas?: HTMLCanvasElement;
+    appState?: StaticCanvasAppState;
   },
 ): StaticSceneRenderConfig => {
   const elementsMap = new Map(
@@ -88,7 +91,7 @@ const makeConfig = (
     allElementsMap: elementsMap as unknown as NonDeletedSceneElementsMap,
     visibleElements: elements,
     scale,
-    appState,
+    appState: state,
     renderConfig: {
       canvasBackgroundColor: "",
       scale,
@@ -99,7 +102,7 @@ const makeConfig = (
       embedsValidationStatus: new Map(),
       elementsPendingErasure: new Set(),
       pendingFlowchartNodes: null,
-      theme: appState.theme,
+      theme: state.theme,
       renderEnvironment,
     },
   };
@@ -184,14 +187,14 @@ describe("element canvas cache", () => {
 });
 
 describe("link icon cache", () => {
-  const linkedRect = () =>
+  const linkedRect = (link = "https://excalidraw.com") =>
     newElement({
       type: "rectangle",
       x: 0,
       y: 0,
       width: 100,
       height: 50,
-      link: "https://excalidraw.com",
+      link,
     }) as NonDeletedExcalidrawElement;
 
   // the icon canvas bakes at the fixed link icon size while the element
@@ -203,6 +206,72 @@ describe("link icon cache", () => {
         canvases.includes(source as HTMLCanvasElement) &&
         (source as HTMLCanvasElement).width < 64,
     );
+
+  it.each([
+    ["https://excalidraw.com", THEME.LIGHT, "#ffffff"],
+    ["https://excalidraw.com", THEME.DARK, "#ffffff"],
+    ["https://excalidraw.com", THEME.LIGHT, "#e7f5ff"],
+    ["https://excalidraw.com", THEME.DARK, "#e7f5ff"],
+    ["http://localhost/?element=test", THEME.DARK, "#ffffff"],
+  ] as const)(
+    "matches the background of %s in %s mode with %s",
+    (link, theme, viewBackgroundColor) => {
+      const { env, canvases } = makeEnv();
+      const config = makeConfig([linkedRect(link)], {
+        scale: 1,
+        renderEnvironment: env,
+        appState: { ...appState, theme, viewBackgroundColor },
+      });
+      renderStaticScene(config);
+
+      const [icon] = iconBlits(config.canvas, canvases);
+      expect(icon).toBeDefined();
+      expect(icon.getContext("2d")!.fillStyle).toBe(
+        applyDarkModeFilter(viewBackgroundColor, theme === THEME.DARK),
+      );
+    },
+  );
+
+  it("separates light/dark backgrounds and reuses the matching themed cache", () => {
+    const { env, canvases } = makeEnv();
+    const elements = [linkedRect()];
+    const renderTheme = (theme: StaticCanvasAppState["theme"]) => {
+      const config = makeConfig(elements, {
+        scale: 1,
+        renderEnvironment: env,
+        appState: { ...appState, theme, viewBackgroundColor: "#ffffff" },
+      });
+      renderStaticScene(config);
+      return iconBlits(config.canvas, canvases)[0];
+    };
+
+    const lightIcon = renderTheme(THEME.LIGHT);
+    const darkIcon = renderTheme(THEME.DARK);
+    expect(lightIcon).toBeDefined();
+    expect(darkIcon).toBeDefined();
+    expect(darkIcon).not.toBe(lightIcon);
+    expect(renderTheme(THEME.LIGHT)).toBe(lightIcon);
+  });
+
+  it("keeps the icon background transparent on a transparent dark canvas", () => {
+    const { env, canvases } = makeEnv();
+    const config = makeConfig([linkedRect()], {
+      scale: 1,
+      renderEnvironment: env,
+      appState: {
+        ...appState,
+        theme: THEME.DARK,
+        viewBackgroundColor: "transparent",
+      },
+    });
+    renderStaticScene(config);
+
+    const [icon] = iconBlits(config.canvas, canvases);
+    expect(icon).toBeDefined();
+    expect(isTransparent(icon.getContext("2d")!.fillStyle as string)).toBe(
+      true,
+    );
+  });
 
   it("bakes a separate icon per backing-store scale", () => {
     const { env, canvases } = makeEnv();
