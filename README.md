@@ -441,6 +441,7 @@ Uses browser native PDF rendering with **zero external dependencies**.
 - Integrate four upstream commits from `8bcdca452..701b901a0` through origin master `a8a6fafd5`. This updates Mermaid to 3.6.0 with elbow flowcharts, Gantt, quadrant charts, and timelines; fixes frame-arrow clipping; and updates the SDK documentation redirects.
 - Adopt upstream's frame-arrow movement and clipping behavior in `packages/excalidraw/components/App.tsx` near lines 5686 and 6361 and `packages/excalidraw/renderer/staticSvgScene.ts` near line 86. Native viewport insets, saved camera restore, file/library bridges, host-owned search, and math/PDF rendering remain in the ExcalidrawZ core base.
 - Pass the shared Mermaid conversion configuration to clipboard imports in `packages/excalidraw/components/App.clipboard.ts` near line 218, matching the Mermaid 3.6.0 dependency in `packages/excalidraw/package.json` near line 91.
+- Prune unused lock entries left after the Mermaid upgrade without changing the resolved dependency tree. `yarn.lock` keeps `@excalidraw/mermaid-to-excalidraw@3.6.0` (line 1654) and `pele@1.13.0` (line 7918).
 
 **2026-11-23: Native scene storage**
 
