@@ -31,7 +31,10 @@ import type { AppState, DataURL, LibraryItem } from "../types";
 
 import type { ImportedLibraryData } from "./types";
 
-const parseFileContents = async (blob: Blob | File): Promise<string> => {
+const parseFileContents = async (
+  blob: Blob | File,
+  readText?: (blob: Blob) => Promise<string>,
+): Promise<string> => {
   let contents: string;
 
   if (blob.type === MIME_TYPES.png) {
@@ -48,7 +51,9 @@ const parseFileContents = async (blob: Blob | File): Promise<string> => {
       }
     }
   } else {
-    if ("text" in Blob) {
+    if (readText) {
+      contents = await readText(blob);
+    } else if ("text" in Blob) {
       contents = await blob.text();
     } else {
       contents = await new Promise((resolve) => {
@@ -144,8 +149,9 @@ export const loadSceneOrLibraryFromBlob = async (
   localElements: readonly ExcalidrawElement[] | null,
   /** FileSystemFileHandle. Defaults to `blob.handle` if defined, otherwise null. */
   fileHandle?: FileSystemFileHandle | null,
+  readText?: (blob: Blob) => Promise<string>,
 ) => {
-  const contents = await parseFileContents(blob);
+  const contents = await parseFileContents(blob, readText);
   let data;
   try {
     try {
@@ -175,8 +181,8 @@ export const loadSceneOrLibraryFromBlob = async (
               ...cleanAppStateForExport(data.appState || {}),
               // [ExcalidrawZ] Only calculate scroll center if viewport is not provided in the file
               ...(localAppState &&
-                (data.appState?.scrollX === undefined ||
-                  data.appState?.scrollY === undefined)
+              (data.appState?.scrollX === undefined ||
+                data.appState?.scrollY === undefined)
                 ? getScrollToContentState(elements, localAppState)
                 : {}),
             },

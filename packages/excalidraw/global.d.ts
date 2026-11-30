@@ -67,6 +67,9 @@ type ExcalidrawZNativePasteCompletion = { requestId: string } & (
     }
 );
 
+type ExcalidrawZNativeFileDrop =
+  import("../../excalidraw-app/excalidrawZ/nativeFileDrop").NativeFileDrop;
+
 interface Window {
   __excalidrawZLocalViewer?: boolean;
   __excalidrawZNativeSceneStorage?: boolean;
@@ -100,6 +103,24 @@ interface Window {
     }) => void;
     stopLocalViewerSession: (sessionId: string) => void;
     sendMessage: (payload: { event: string; data?: any }) => void;
+    handleExcalidrawFileDrop?: (
+      file: File,
+      drop?: ExcalidrawZNativeFileDrop,
+    ) => Promise<void>;
+    handlePDFDrop?: (
+      file: File,
+      sceneX: number,
+      sceneY: number,
+      drop?: ExcalidrawZNativeFileDrop,
+    ) => Promise<void>;
+    onLoadLibrary?: (
+      library: import("./data/types").ImportedLibraryData,
+      dropId?: string,
+    ) => boolean;
+    setNativeFileDropNotificationsEnabled?: (enabled: boolean) => {
+      enabled: boolean;
+    };
+    cancelNativeFileDrop?: (dropId: string) => { cancelled: boolean };
     currentFileId?: string;
     loadFileBuffer: (
       buffer: number[] | ArrayBuffer | Uint8Array,

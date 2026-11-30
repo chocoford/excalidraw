@@ -1,6 +1,10 @@
 import "./clipboard";
 import { completeNativePaste, setNativePasteEnabled } from "./nativePaste";
 import {
+  cancelNativeFileDrop,
+  setNativeFileDropNotificationsEnabled,
+} from "./nativeFileDrop";
+import {
   connectPencil,
   getPointerInputPolicy,
   setPointerInputPolicy,
@@ -22,6 +26,7 @@ import {
   requestCurrentFileSaveStream,
   loadLibraryItem,
   onLoadLibrary,
+  handleExcalidrawFileDrop,
 } from "./load+save";
 import {
   exportElementsToBlob,
@@ -620,6 +625,11 @@ window.excalidrawZHelper = {
 
   loadLibraryItem,
   onLoadLibrary,
+  handleExcalidrawFileDrop,
+
+  setNativeFileDropNotificationsEnabled: (enabled) =>
+    setNativeFileDropNotificationsEnabled(window, enabled),
+  cancelNativeFileDrop: (dropId) => cancelNativeFileDrop(window, dropId),
 
   toggleColorTheme,
   exportImage,

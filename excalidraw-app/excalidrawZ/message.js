@@ -44,17 +44,35 @@ const summarizeMessageForLog = ({ event, data }) => {
   };
 };
 
-export const sendMessage = ({ event, data }) => {
-  const messageHandler =
-    typeof window !== "undefined"
-      ? window.webkit?.messageHandlers?.excalidrawZ
-      : null;
+/**
+ * @param {{ event: string, data?: any }} message
+ * @param {Window} [ownerWindow]
+ */
+export const sendMessage = (
+  { event, data },
+  ownerWindow = typeof window !== "undefined" ? window : undefined,
+) => {
+  const messageHandler = ownerWindow?.webkit?.messageHandlers?.excalidrawZ;
 
   if (!messageHandler) {
     return false;
   }
 
-  console.info("sendMessage", { event, data });
+  console.info(
+    "sendMessage",
+    event === "onDropExcalidrawFile" || event === "onDropPDF"
+      ? {
+          event,
+          data: {
+            dropId: data.dropId,
+            fileName: data.fileName,
+            fileSize: data.fileSize,
+          },
+        }
+      : event === "onLoadLibrary"
+      ? { event, data: { dropId: data.dropId } }
+      : { event, data },
+  );
   try {
     messageHandler.postMessage({
       event,

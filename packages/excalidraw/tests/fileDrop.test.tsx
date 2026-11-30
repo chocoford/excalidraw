@@ -1,11 +1,17 @@
 import React from "react";
+import { vi } from "vitest";
 
-import { MIME_TYPES } from "@excalidraw/common";
+import { MIME_TYPES, resolvablePromise } from "@excalidraw/common";
 
-import { serializeAsJSON } from "../data/json";
+import type { FileId } from "@excalidraw/element/types";
+
+import { handleExcalidrawFileDrop } from "../../../excalidraw-app/excalidrawZ/load+save";
+import * as blob from "../data/blob";
+import { serializeAsJSON, serializeLibraryAsJSON } from "../data/json";
 import { Excalidraw } from "../index";
 
 import { API } from "./helpers/api";
+import { mockMultipleHTMLImageElements } from "./helpers/mocks";
 import { Keyboard } from "./helpers/ui";
 import { act, fireEvent, GlobalTestState, render, waitFor } from "./test-utils";
 
@@ -19,8 +25,13 @@ const drag = (
   {
     files = [],
     types = ["Files"],
+    simulated = false,
     ...init
-  }: MouseEventInit & { files?: File[]; types?: string[] } = {},
+  }: MouseEventInit & {
+    files?: File[];
+    types?: string[];
+    simulated?: boolean;
+  } = {},
 ) => {
   const event = new target.ownerDocument.defaultView!.MouseEvent(type, {
     bubbles: true,
@@ -41,6 +52,9 @@ const drag = (
       })),
     },
   });
+  if (simulated) {
+    Object.defineProperty(event, "simulated", { value: true });
+  }
   fireEvent(target, event);
   return event as MouseEvent & { dataTransfer: { dropEffect: string } };
 };
@@ -48,7 +62,7 @@ const drag = (
 const overlay = () =>
   GlobalTestState.renderResult.container.querySelector(".file-drop-overlay");
 
-const sceneFile = () =>
+const sceneFile = (name = "scene.excalidraw", type: string = MIME_TYPES.json) =>
   new h.app.ownerWindow.File(
     [
       serializeAsJSON(
@@ -58,8 +72,8 @@ const sceneFile = () =>
         "local",
       ),
     ],
-    "scene.excalidraw",
-    { type: MIME_TYPES.json },
+    name,
+    { type },
   );
 
 describe("file drop overlay", () => {
@@ -268,6 +282,315 @@ describe("dropping scenes", () => {
       expect(h.elements[1]).toMatchObject({ type: "text", text: "😀" });
     },
   );
+});
+
+describe("dropping files in the native host", () => {
+  const postMessage = vi.fn();
+  const correlatedMessages = () =>
+    postMessage.mock.calls
+      .map(([message]) => message)
+      .filter(({ data }) => typeof data?.dropId === "string");
+  const lifecycleMessages = () =>
+    correlatedMessages().filter(({ event }) => event.startsWith("onFileDrop"));
+  const enableNotifications = (enabled = true) =>
+    window.excalidrawZHelper!.setNativeFileDropNotificationsEnabled!(enabled);
+  const cancelDrop = (dropId: string) =>
+    window.excalidrawZHelper!.cancelNativeFileDrop!(dropId);
+
+  beforeEach(async () => {
+    postMessage.mockReset();
+    vi.stubGlobal("__excalidrawZNativeSceneStorage", true);
+    vi.stubGlobal("webkit", {
+      messageHandlers: { excalidrawZ: { postMessage } },
+    });
+    vi.stubGlobal("excalidrawZHelper", {
+      ...window.excalidrawZHelper,
+      currentFileId: "current-file",
+      handleExcalidrawFileDrop,
+    });
+    await render(
+      <Excalidraw
+        initialData={{
+          elements: [API.createElement({ type: "rectangle", id: "existing" })],
+          appState: { viewBackgroundColor: "#ffffff" },
+        }}
+      />,
+    );
+  });
+
+  afterEach(() => {
+    enableNotifications(false);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    { name: "scene.EXCALIDRAW", type: "", shiftKey: false },
+    { name: "scene.excalidraw", type: MIME_TYPES.json, shiftKey: true },
+    { name: "scene.json", type: MIME_TYPES.json, shiftKey: false },
+  ])(
+    "forwards $name to the host (Shift: $shiftKey) without touching the canvas",
+    async ({ name, type, shiftKey }) => {
+      const canvas = GlobalTestState.interactiveCanvas;
+      const file = sceneFile(name, type);
+      const original = h.elements[0];
+
+      drag(canvas, "dragenter", { files: [file], shiftKey });
+      const dragOver = drag(canvas, "dragover", { files: [file], shiftKey });
+      expect(dragOver.dataTransfer.dropEffect).toBe("copy");
+      expect(overlay()).toBeNull();
+      drag(canvas, "drop", { files: [file], shiftKey });
+
+      await waitFor(() =>
+        expect(postMessage).toHaveBeenCalledWith({
+          event: "onDropExcalidrawFile",
+          data: {
+            fileName: name,
+            fileSize: file.size,
+            dataString: expect.any(String),
+          },
+        }),
+      );
+      const drops = postMessage.mock.calls
+        .map(([message]) => message)
+        .filter((message) => message.event === "onDropExcalidrawFile");
+      expect(drops).toHaveLength(1);
+      expect(lifecycleMessages()).toHaveLength(0);
+      expect(JSON.parse(drops[0].data.dataString)).toMatchObject({
+        type: "excalidraw",
+        elements: [expect.objectContaining({ type: "ellipse" })],
+        appState: { viewBackgroundColor: "#ff0000" },
+      });
+      expect(h.elements).toEqual([original]);
+      expect(h.state.viewBackgroundColor).toBe("#ffffff");
+      expect(h.state.toast).toBeNull();
+      expect(API.getUndoStack()).toHaveLength(0);
+      expect(window.excalidrawZHelper?.currentFileId).toBe("current-file");
+    },
+  );
+
+  it("notifies the host before reading a dropped file and correlates the handoff", async () => {
+    expect(enableNotifications()).toEqual({ enabled: true });
+    const file = sceneFile();
+    const readText = vi.spyOn(
+      h.app.ownerWindow.FileReader.prototype,
+      "readAsText",
+    );
+
+    drag(GlobalTestState.interactiveCanvas, "drop", { files: [file] });
+
+    const [start] = lifecycleMessages();
+    expect(start).toEqual({
+      event: "onFileDropStarted",
+      data: {
+        dropId: expect.any(String),
+        files: [
+          { fileName: file.name, fileSize: file.size, mimeType: file.type },
+        ],
+        sceneX: expect.any(Number),
+        sceneY: expect.any(Number),
+      },
+    });
+    const startIndex = postMessage.mock.calls.findIndex(
+      ([message]) => message === start,
+    );
+    expect(postMessage.mock.invocationCallOrder[startIndex]).toBeLessThan(
+      readText.mock.invocationCallOrder[0],
+    );
+    expect(lifecycleMessages()).toHaveLength(1);
+
+    const { dropId } = start.data;
+    await waitFor(() => expect(lifecycleMessages()).toHaveLength(2));
+    expect(correlatedMessages()).toEqual([
+      start,
+      {
+        event: "onDropExcalidrawFile",
+        data: {
+          fileName: file.name,
+          fileSize: file.size,
+          dataString: expect.stringContaining('"type": "excalidraw"'),
+          dropId,
+        },
+      },
+      { event: "onFileDropFinished", data: { dropId, status: "forwarded" } },
+    ]);
+    expect(cancelDrop(dropId)).toEqual({ cancelled: false });
+  });
+
+  it.each([
+    ["document.pdf", MIME_TYPES.pdf, "%PDF-1.7", "onDropPDF"],
+    [
+      "library.excalidrawlib",
+      MIME_TYPES.excalidrawlib,
+      serializeLibraryAsJSON([]),
+      "onLoadLibrary",
+    ],
+  ])(
+    "correlates lifecycle notifications for %s",
+    async (name, type, contents, event) => {
+      enableNotifications();
+      const file = new h.app.ownerWindow.File([contents], name, { type });
+      drag(GlobalTestState.interactiveCanvas, "drop", { files: [file] });
+
+      const [start] = lifecycleMessages();
+      const { dropId, sceneX, sceneY } = start.data;
+      await waitFor(() => expect(lifecycleMessages()).toHaveLength(2));
+      expect(correlatedMessages()[1]).toEqual({
+        event,
+        data: expect.objectContaining(
+          event === "onDropPDF"
+            ? {
+                dropId,
+                sceneX,
+                sceneY,
+                base64Data: h.app.ownerWindow.btoa(contents),
+              }
+            : { dropId, type: "excalidrawlib", libraryItems: [] },
+        ),
+      });
+      expect(lifecycleMessages()[1]).toEqual({
+        event: "onFileDropFinished",
+        data: { dropId, status: "forwarded" },
+      });
+    },
+  );
+
+  it.each([
+    ["scene.excalidraw", MIME_TYPES.excalidraw, "readAsText"],
+    ["document.pdf", MIME_TYPES.pdf, "readAsDataURL"],
+    ["library.excalidrawlib", MIME_TYPES.excalidrawlib, "readAsText"],
+  ] as const)(
+    "cancels reading %s before sending its data to the host",
+    async (name, type, method) => {
+      enableNotifications();
+      const file = new h.app.ownerWindow.File(["contents"], name, { type });
+      const readerPrototype = h.app.ownerWindow.FileReader.prototype;
+      const read = vi
+        .spyOn(readerPrototype, method)
+        .mockImplementation(() => undefined);
+      const abort = vi.spyOn(readerPrototype, "abort");
+      drag(GlobalTestState.interactiveCanvas, "drop", { files: [file] });
+
+      const [start] = lifecycleMessages();
+      const { dropId } = start.data;
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        expect(cancelDrop(dropId)).toEqual({ cancelled: true });
+      });
+      expect(abort).toHaveBeenCalledTimes(1);
+      expect(cancelDrop(dropId)).toEqual({ cancelled: false });
+      expect(correlatedMessages()).toEqual([
+        start,
+        { event: "onFileDropFinished", data: { dropId, status: "cancelled" } },
+      ]);
+      expect(h.state.errorMessage).toBeNull();
+    },
+  );
+
+  it("routes an image with embedded scene data to image insertion", async () => {
+    enableNotifications();
+    const file = await API.loadFile("./fixtures/smiley_embedded_v2.png");
+    const original = h.elements[0];
+    const fileId = "dropped-image" as FileId;
+    vi.spyOn(blob, "generateIdFromFile").mockResolvedValue(fileId);
+    vi.spyOn(blob, "resizeImageFile").mockResolvedValue(file);
+    mockMultipleHTMLImageElements([[100, 100]]);
+
+    drag(GlobalTestState.interactiveCanvas, "drop", { files: [file] });
+
+    await waitFor(() => expect(lifecycleMessages()).toHaveLength(2));
+    expect(h.elements).toEqual([
+      original,
+      expect.objectContaining({ type: "image", fileId }),
+    ]);
+    expect(postMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ event: "onDropExcalidrawFile" }),
+    );
+    const [start, end] = lifecycleMessages();
+    expect(end).toEqual({
+      event: "onFileDropFinished",
+      data: { dropId: start.data.dropId, status: "handled" },
+    });
+    Keyboard.undo();
+    expect(h.app.scene.getNonDeletedElements()).toEqual([original]);
+  });
+
+  it("cancels a pending image drop without leaving elements or undo entries", async () => {
+    enableNotifications();
+    const file = await API.loadFile("./fixtures/smiley_embedded_v2.png");
+    const original = h.elements[0];
+    const pendingId = resolvablePromise<FileId>();
+    const generateId = vi
+      .spyOn(blob, "generateIdFromFile")
+      .mockReturnValue(pendingId);
+    const resize = vi.spyOn(blob, "resizeImageFile");
+    drag(GlobalTestState.interactiveCanvas, "drop", { files: [file] });
+
+    const [start] = lifecycleMessages();
+    await waitFor(() => expect(generateId).toHaveBeenCalled());
+    expect(h.elements).toEqual([original]);
+    await act(async () => {
+      expect(cancelDrop(start.data.dropId)).toEqual({ cancelled: true });
+      pendingId.resolve("aborted-image" as FileId);
+    });
+    expect(lifecycleMessages()[1]?.data.status).toBe("cancelled");
+    expect(resize).not.toHaveBeenCalled();
+    expect(h.elements).toEqual([original]);
+    expect(API.getUndoStack()).toHaveLength(0);
+    expect(h.state.errorMessage).toBeNull();
+  });
+
+  it("reports an error after a failed handoff and does not report success", async () => {
+    enableNotifications();
+    postMessage.mockImplementation(({ event }) => {
+      if (event === "onDropExcalidrawFile") {
+        throw new Error("bridge error");
+      }
+    });
+    const original = h.elements[0];
+    drag(GlobalTestState.interactiveCanvas, "drop", { files: [sceneFile()] });
+
+    await waitFor(() => expect(lifecycleMessages()).toHaveLength(2));
+    const [start, end] = lifecycleMessages();
+    expect(end).toEqual({
+      event: "onFileDropFinished",
+      data: {
+        dropId: start.data.dropId,
+        status: "failed",
+        message: expect.any(String),
+      },
+    });
+    expect(h.elements).toEqual([original]);
+  });
+
+  it("does not notify the host for text or programmatic image drops", async () => {
+    enableNotifications();
+    const file = await API.loadFile("./fixtures/smiley_embedded_v2.png");
+    const insertImages = vi
+      .spyOn(h.app as any, "insertImages")
+      .mockResolvedValue(1);
+
+    drag(GlobalTestState.interactiveCanvas, "drop", {
+      types: [MIME_TYPES.text],
+    });
+    drag(GlobalTestState.interactiveCanvas, "drop", {
+      files: [file],
+      simulated: true,
+    });
+
+    await waitFor(() => expect(insertImages).toHaveBeenCalled());
+    expect(lifecycleMessages()).toHaveLength(0);
+  });
+
+  it("does not replace the scene when forwarding to the host fails", async () => {
+    vi.stubGlobal("webkit", undefined);
+    const original = h.elements[0];
+    drag(GlobalTestState.interactiveCanvas, "drop", { files: [sceneFile()] });
+
+    await waitFor(() => expect(h.state.errorMessage).toBeTruthy());
+    expect(h.elements).toEqual([original]);
+    expect(h.state.isLoading).toBe(false);
+  });
 });
 
 describe("ignoring drops", () => {

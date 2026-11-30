@@ -1,5 +1,6 @@
 import { MIME_TYPES } from "@excalidraw/common";
 import {
+  blobToArrayBuffer,
   loadSceneOrLibraryFromBlob,
   normalizeFile,
 } from "@excalidraw/excalidraw/data/blob";
@@ -609,9 +610,34 @@ export const loadLibraryItem = async (json, opts = {}) => {
   return { itemCount: items.length };
 };
 
-export const onLoadLibrary = (libraryData) => {
+/** @param {string} [dropId] */
+export const onLoadLibrary = (libraryData, dropId) =>
   sendMessage({
     event: "onLoadLibrary",
-    data: libraryData,
+    data: dropId ? { ...libraryData, dropId } : libraryData,
   });
+
+/**
+ * @param {File} file
+ * @param {import("./nativeFileDrop").NativeFileDrop} [drop]
+ */
+export const handleExcalidrawFileDrop = async (file, drop) => {
+  const dataString = await (drop
+    ? drop.readText(file)
+    : typeof file.text === "function"
+    ? file.text()
+    : blobToArrayBuffer(file).then((bytes) => new TextDecoder().decode(bytes)));
+  drop?.signal.throwIfAborted();
+  const sent = sendMessage({
+    event: "onDropExcalidrawFile",
+    data: {
+      fileName: file.name,
+      fileSize: file.size,
+      dataString,
+      ...(drop ? { dropId: drop.dropId } : {}),
+    },
+  });
+  if (!sent) {
+    throw new Error("Could not deliver dropped scene to the native host");
+  }
 };

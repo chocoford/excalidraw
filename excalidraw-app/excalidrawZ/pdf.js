@@ -3,6 +3,8 @@
  * Uses browser native PDF rendering (0 dependencies)
  */
 
+import { getDataURL } from "@excalidraw/excalidraw/data/blob";
+
 import { sendMessage } from "./message";
 
 /**
@@ -227,34 +229,24 @@ const detectImageMimeType = (buffer) => {
  * @param {File} file - PDF file
  * @param {number} sceneX - X position in scene coordinates
  * @param {number} sceneY - Y position in scene coordinates
+ * @param {import("./nativeFileDrop").NativeFileDrop} [drop]
  * @returns {Promise<void>}
  */
-export const handlePDFDrop = async (file, sceneX, sceneY) => {
-  try {
-    // Read PDF file as ArrayBuffer
-    const arrayBuffer = await file.arrayBuffer();
-
-    // Convert ArrayBuffer to base64 string for transmission
-    const uint8Array = new Uint8Array(arrayBuffer);
-    let binary = "";
-    for (let i = 0; i < uint8Array.length; i++) {
-      binary += String.fromCharCode(uint8Array[i]);
-    }
-    const base64 = btoa(binary);
-
-    // Send to Swift via webkit message handler
-    sendMessage({
-      event: "onDropPDF",
-      data: {
-        fileName: file.name,
-        fileSize: file.size,
-        base64Data: base64,
-        sceneX,
-        sceneY,
-      },
-    });
-  } catch (error) {
-    console.error("Failed to handle PDF drop:", error);
-    throw error;
+export const handlePDFDrop = async (file, sceneX, sceneY, drop) => {
+  const dataURL = await (drop ? drop.readDataURL(file) : getDataURL(file));
+  drop?.signal.throwIfAborted();
+  const sent = sendMessage({
+    event: "onDropPDF",
+    data: {
+      fileName: file.name,
+      fileSize: file.size,
+      base64Data: dataURL.slice(dataURL.indexOf(",") + 1),
+      sceneX,
+      sceneY,
+      ...(drop ? { dropId: drop.dropId } : {}),
+    },
+  });
+  if (!sent) {
+    throw new Error("Could not deliver dropped PDF to the native host");
   }
 };

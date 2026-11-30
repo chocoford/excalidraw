@@ -328,6 +328,7 @@ import {
   isSomeElementSelected,
 } from "../scene";
 import {
+  blobToArrayBuffer,
   dataURLToString,
   generateIdFromFile,
   getDataURL,
@@ -381,6 +382,10 @@ import {
 
 import { waitForExcalidrawZSceneReady } from "../../../excalidraw-app/excalidrawZ/sceneReady";
 import { cancelNativePasteRequests } from "../../../excalidraw-app/excalidrawZ/nativePaste";
+import {
+  startNativeFileDrop,
+  type NativeFileDrop,
+} from "../../../excalidraw-app/excalidrawZ/nativeFileDrop";
 // @ts-ignore
 import { didToggleToolLock } from "../../../excalidraw-app/excalidrawZ/index";
 
@@ -2752,8 +2757,10 @@ class App extends React.Component<AppProps, AppState> {
                           />
                           {this.isDefaultUIEnabled() && <CursorHint />}
                           {this.isDefaultUIEnabled() &&
-                            this.isInteractionEnabled() &&
-                            !this.state.viewModeEnabled && <FileDropOverlay />}
+                            this.isFileDropEnabled() &&
+                            !this.isNativeExcalidrawZHost() && (
+                              <FileDropOverlay />
+                            )}
                           {this.isDefaultUIEnabled() &&
                             selectedElements.length === 1 &&
                             this.state.openDialog?.name !==
@@ -3480,11 +3487,27 @@ class App extends React.Component<AppProps, AppState> {
     return this.isInteractionEnabled() && !this.state.viewModeEnabled;
   }
 
+  private isNativeExcalidrawZHost() {
+    return (
+      this.ownerWindow.__excalidrawZNativeSceneStorage === true ||
+      !!(this.ownerWindow as any).webkit?.messageHandlers?.excalidrawZ
+    );
+  }
+
   private onDragOver = (event: DragEvent) => {
     event.preventDefault();
-    if (!this.isFileDropEnabled() && event.dataTransfer) {
+    const { dataTransfer } = event;
+    if (!dataTransfer) {
+      return;
+    }
+    if (!this.isFileDropEnabled()) {
       // show a no-drop cursor
-      event.dataTransfer.dropEffect = "none";
+      dataTransfer.dropEffect = "none";
+    } else if (
+      this.isNativeExcalidrawZHost() &&
+      Array.from(dataTransfer.types).includes("Files")
+    ) {
+      dataTransfer.dropEffect = "copy";
     }
   };
 
@@ -10662,7 +10685,10 @@ class App extends React.Component<AppProps, AppState> {
   private initializeImage = async (
     placeholderImageElement: ExcalidrawImageElement,
     imageFile: File,
+    drop?: NativeFileDrop,
   ) => {
+    const signal = drop?.signal;
+    signal?.throwIfAborted();
     // at this point this should be guaranteed image file, but we do this check
     // to satisfy TS down the line
     if (!isSupportedImageFile(imageFile)) {
@@ -10670,15 +10696,17 @@ class App extends React.Component<AppProps, AppState> {
     }
     const mimeType = imageFile.type;
 
-    this.cursor.set("wait");
+    if (!drop) {
+      this.cursor.set("wait");
+    }
 
     if (mimeType === MIME_TYPES.svg) {
       try {
-        imageFile = SVGStringToFile(
-          normalizeSVG(await imageFile.text()),
-          imageFile.name,
-        );
+        const svg = await (drop ? drop.readText(imageFile) : imageFile.text());
+        signal?.throwIfAborted();
+        imageFile = SVGStringToFile(normalizeSVG(svg), imageFile.name);
       } catch (error: any) {
+        signal?.throwIfAborted();
         console.warn(error);
         throw new Error(t("errors.svgImageInsertError"));
       }
@@ -10689,6 +10717,7 @@ class App extends React.Component<AppProps, AppState> {
     const fileId = await ((this.props.generateIdForFile?.(
       imageFile,
     ) as Promise<FileId>) || generateIdFromFile(imageFile));
+    signal?.throwIfAborted();
 
     if (!fileId) {
       console.warn(
@@ -10706,11 +10735,13 @@ class App extends React.Component<AppProps, AppState> {
           maxWidthOrHeight,
         });
       } catch (error: any) {
+        signal?.throwIfAborted();
         console.error(
           "Error trying to resizing image file on insertion",
           error,
         );
       }
+      signal?.throwIfAborted();
 
       if (imageFile.size > maxFileSizeBytes) {
         throw new Error(
@@ -10722,7 +10753,9 @@ class App extends React.Component<AppProps, AppState> {
     }
 
     const dataURL =
-      this.files[fileId]?.dataURL || (await getDataURL(imageFile));
+      this.files[fileId]?.dataURL ||
+      (await (drop ? drop.readDataURL(imageFile) : getDataURL(imageFile)));
+    signal?.throwIfAborted();
 
     return new Promise<NonDeleted<InitializedExcalidrawImageElement>>(
       async (resolve, reject) => {
@@ -10748,6 +10781,7 @@ class App extends React.Component<AppProps, AppState> {
             const { erroredFiles } = await this.updateImageCache([
               initializedImageElement,
             ]);
+            signal?.throwIfAborted();
 
             if (erroredFiles.size) {
               throw new Error("Image cache update resulted with an error.");
@@ -10755,6 +10789,7 @@ class App extends React.Component<AppProps, AppState> {
           }
 
           const imageHTML = await this.imageCache.get(fileId)?.image;
+          signal?.throwIfAborted();
 
           if (
             imageHTML &&
@@ -10776,6 +10811,10 @@ class App extends React.Component<AppProps, AppState> {
 
           resolve(initializedImageElement);
         } catch (error: any) {
+          if (signal?.aborted) {
+            reject(signal.reason);
+            return;
+          }
           console.error(error);
           reject(new Error(t("errors.imageInsertError")));
         }
@@ -10977,7 +11016,10 @@ class App extends React.Component<AppProps, AppState> {
     imageFiles: File[],
     sceneX: number,
     sceneY: number,
+    drop?: NativeFileDrop,
   ) => {
+    const signal = drop?.signal;
+    signal?.throwIfAborted();
     const gridPadding = 50 / this.state.zoom.value;
     // Create, position, and insert placeholders
     const placeholders = positionElementsOnGrid(
@@ -10986,26 +11028,34 @@ class App extends React.Component<AppProps, AppState> {
       sceneY,
       gridPadding,
     );
-    this.insertNewElements(placeholders);
+    // Cancellable drops are staged off-scene so cancellation needs no undo.
+    if (!drop) {
+      this.insertNewElements(placeholders);
+    }
 
     // Create, position, insert and select initialized (replacing placeholders)
+    let imageError: string | undefined;
     const initialized = await Promise.all(
       placeholders.map(async (placeholder, i) => {
         try {
           return await this.initializeImage(
             placeholder,
             await normalizeFile(imageFiles[i]),
+            drop,
           );
         } catch (error: any) {
-          this.setState({
-            errorMessage: error.message || t("errors.imageInsertError"),
-          });
+          signal?.throwIfAborted();
+          imageError = error.message || t("errors.imageInsertError");
+          if (!drop) {
+            this.setState({ errorMessage: imageError });
+          }
           return newElementWith(placeholder as ExcalidrawImageElement, {
             isDeleted: true,
           });
         }
       }),
     );
+    signal?.throwIfAborted();
     const initializedMap = arrayToMap(initialized);
 
     const positioned = positionElementsOnGrid(
@@ -11014,40 +11064,116 @@ class App extends React.Component<AppProps, AppState> {
       sceneY,
       gridPadding,
     );
+    if (drop) {
+      if (imageError) {
+        this.setState({ errorMessage: imageError });
+      }
+      if (!positioned.length) {
+        return 0;
+      }
+    }
     const positionedMap = arrayToMap(positioned);
 
-    const nextElements = this.scene
-      .getElementsIncludingDeleted()
-      .map((el) => positionedMap.get(el.id) ?? initializedMap.get(el.id) ?? el);
+    withBatchedUpdates(() => {
+      if (drop) {
+        this.insertNewElements(positioned);
+      }
+      const nextElements = this.scene
+        .getElementsIncludingDeleted()
+        .map(
+          (el) => positionedMap.get(el.id) ?? initializedMap.get(el.id) ?? el,
+        );
 
-    this.updateScene({
-      appState: {
-        selectedElementIds: makeNextSelectedElementIds(
-          Object.fromEntries(positioned.map((el) => [el.id, true])),
-          this.state,
-        ),
-      },
-      elements: nextElements,
-      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
-    });
+      this.updateScene({
+        appState: {
+          selectedElementIds: makeNextSelectedElementIds(
+            Object.fromEntries(positioned.map((el) => [el.id, true])),
+            this.state,
+          ),
+        },
+        elements: nextElements,
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      });
 
-    this.setState({}, () => {
-      // actionFinalize after all state values have been updated
-      this.actionManager.executeAction(actionFinalize);
-    });
+      this.setState({}, () => {
+        // actionFinalize after all state values have been updated
+        this.actionManager.executeAction(actionFinalize);
+      });
+    })();
+    return positioned.length;
   };
 
   private handleAppOnDrop = async (event: React.DragEvent<HTMLDivElement>) => {
     if (!this.isFileDropEnabled()) {
       return;
     }
-    const { shiftKey, clientX, clientY } = event;
-    const insertPosition = shiftKey ? { clientX, clientY } : undefined;
+    const nativeHost = this.isNativeExcalidrawZHost();
     const { x: sceneX, y: sceneY } = viewportCoordsToSceneCoords(
       event,
       this.state,
     );
+    const simulated =
+      "simulated" in event.nativeEvent && event.nativeEvent.simulated;
+    const drop =
+      nativeHost && !simulated
+        ? startNativeFileDrop(
+            this.ownerWindow,
+            event.dataTransfer,
+            sceneX,
+            sceneY,
+          )
+        : null;
+
+    try {
+      await this.processAppDrop(event, { nativeHost, sceneX, sceneY, drop });
+      drop?.finish("ignored");
+    } catch (error) {
+      if (!drop) {
+        throw error;
+      }
+      if (drop.signal.aborted) {
+        return;
+      }
+      const message =
+        error instanceof Error
+          ? error.message
+          : t("alerts.couldNotLoadInvalidFile");
+      drop.finish("failed", message);
+      this.setState({ errorMessage: message });
+    }
+  };
+
+  private processAppDrop = async (
+    event: React.DragEvent<HTMLDivElement>,
+    {
+      nativeHost,
+      sceneX,
+      sceneY,
+      drop,
+    }: {
+      nativeHost: boolean;
+      sceneX: number;
+      sceneY: number;
+      drop: NativeFileDrop | null;
+    },
+  ) => {
+    drop?.signal.throwIfAborted();
+    if (nativeHost) {
+      const sceneFile = Array.from(event.dataTransfer?.files ?? []).find(
+        (file) =>
+          file.type === MIME_TYPES.excalidraw ||
+          /\.excalidraw$/i.test(file.name),
+      );
+      if (sceneFile) {
+        await this.forwardSceneFileToNative(sceneFile, drop);
+        return;
+      }
+    }
+
+    const { shiftKey, clientX, clientY } = event;
+    const insertPosition = shiftKey ? { clientX, clientY } : undefined;
     const dataTransferList = await parseDataTransferEvent(event);
+    drop?.signal.throwIfAborted();
 
     // must be retrieved first, in the same frame
     const fileItems = dataTransferList.getFiles();
@@ -11057,27 +11183,28 @@ class App extends React.Component<AppProps, AppState> {
       // [ExcalidrawZ] Handle PDF file drop
       if (file?.type === PDF_MIME_TYPE) {
         try {
-          // Call ExcalidrawZ helper to handle PDF drop
-          if ((this.ownerWindow as any).excalidrawZHelper?.handlePDFDrop) {
-            await (this.ownerWindow as any).excalidrawZHelper.handlePDFDrop(
-              file,
-              sceneX,
-              sceneY,
-            );
-          } else {
+          const handler = this.ownerWindow.excalidrawZHelper?.handlePDFDrop;
+          if (!handler) {
             throw new Error("ExcalidrawZ PDF handler not available");
           }
+          await handler(file, sceneX, sceneY, drop ?? undefined);
+          drop?.finish("forwarded");
 
           return;
         } catch (error: any) {
+          drop?.signal.throwIfAborted();
+          const message = error.message || "Failed to process PDF file";
+          drop?.finish("failed", message);
           return this.setState({
             isLoading: false,
-            errorMessage: error.message || "Failed to process PDF file",
+            errorMessage: message,
           });
         }
       }
 
+      // Native image drops must not replace the open scene via embedded data.
       if (
+        !nativeHost &&
         file &&
         (file.type === MIME_TYPES.png || file.type === MIME_TYPES.svg)
       ) {
@@ -11126,7 +11253,18 @@ class App extends React.Component<AppProps, AppState> {
       .filter((file) => isSupportedImageFile(file));
 
     if (imageFiles.length > 0 && this.isToolSupported("image")) {
-      return this.insertImages(imageFiles, sceneX, sceneY);
+      const insertedCount = await this.insertImages(
+        imageFiles,
+        sceneX,
+        sceneY,
+        drop ?? undefined,
+      );
+      if (insertedCount) {
+        drop?.finish("handled");
+      } else {
+        drop?.finish("failed", t("errors.imageInsertError"));
+      }
+      return;
     }
     const excalidrawLibrary_ids = dataTransferList.getData(
       MIME_TYPES.excalidrawlibIds,
@@ -11142,6 +11280,7 @@ class App extends React.Component<AppProps, AppState> {
             excalidrawLibrary_ids,
           ) as ExcalidrawLibraryIds;
           const allLibraryItems = await this.library.getLatestLibrary();
+          drop?.signal.throwIfAborted();
           libraryItems = allLibraryItems.filter((item) =>
             itemIds.includes(item.id),
           );
@@ -11166,8 +11305,11 @@ class App extends React.Component<AppProps, AppState> {
             position: event,
             files: null,
           });
+          drop?.finish("handled");
         }
       } catch (error: any) {
+        drop?.signal.throwIfAborted();
+        drop?.finish("failed", error.message);
         this.setState({ errorMessage: error.message });
       }
       return;
@@ -11178,9 +11320,14 @@ class App extends React.Component<AppProps, AppState> {
       if (file) {
         // [ExcalidrawZ] handle drop libJson from library.
         if (file.name?.endsWith("excalidrawlibjson")) {
-          const reader = new FileReader();
-          reader.onload = () => {
-            const json = JSON.parse(reader.result as string);
+          try {
+            const source = drop
+              ? await drop.readText(file)
+              : new this.ownerWindow.TextDecoder().decode(
+                  await blobToArrayBuffer(file),
+                );
+            drop?.signal.throwIfAborted();
+            const json = JSON.parse(source);
             json.type = EXPORT_DATA_TYPES.excalidrawLibrary;
             const libraryItems = parseLibraryJSON(JSON.stringify(json));
             this.addElementsFromPasteOrLibrary({
@@ -11188,14 +11335,22 @@ class App extends React.Component<AppProps, AppState> {
               position: event,
               files: null,
             });
-          };
-          reader.readAsText(file);
+            drop?.finish("handled");
+          } catch (error: any) {
+            drop?.signal.throwIfAborted();
+            const message = error.message || t("errors.importLibraryError");
+            drop?.finish("failed", message);
+            this.setState({ errorMessage: message });
+          }
           return;
         }
         // Attempt to parse an excalidraw/excalidrawlib file
-        if (await this.loadFileToCanvas(file, fileHandle, insertPosition)) {
+        if (
+          await this.loadFileToCanvas(file, fileHandle, insertPosition, drop)
+        ) {
           this.showSceneReplacedToast();
         }
+        drop?.signal.throwIfAborted();
       }
     }
 
@@ -11222,14 +11377,37 @@ class App extends React.Component<AppProps, AppState> {
     }
   };
 
+  private forwardSceneFileToNative = async (
+    file: File,
+    drop: NativeFileDrop | null,
+  ) => {
+    try {
+      const handler =
+        this.ownerWindow.excalidrawZHelper?.handleExcalidrawFileDrop;
+      if (!handler) {
+        throw new Error("Native file drop handler not available");
+      }
+      await handler(file, drop ?? undefined);
+      drop?.finish("forwarded");
+    } catch (error) {
+      drop?.signal.throwIfAborted();
+      console.error("[ExcalidrawZ] Failed to forward dropped scene", error);
+      const message = t("alerts.couldNotLoadInvalidFile");
+      drop?.finish("failed", message);
+      this.setState({ errorMessage: message });
+    }
+  };
+
   /** @returns true if the file replaced the scene */
   loadFileToCanvas = async (
     file: File,
     fileHandle: FileSystemFileHandle | null,
     insertPosition?: { clientX: number; clientY: number },
+    drop: NativeFileDrop | null = null,
   ) => {
     cancelNativePasteRequests(this);
     file = await normalizeFile(file);
+    drop?.signal.throwIfAborted();
     try {
       const elements = this.scene.getElementsIncludingDeleted();
       let ret;
@@ -11239,14 +11417,18 @@ class App extends React.Component<AppProps, AppState> {
           this.state,
           elements,
           fileHandle,
+          drop?.readText,
         );
+        drop?.signal.throwIfAborted();
       } catch (error: any) {
+        drop?.signal.throwIfAborted();
         const imageSceneDataError = error instanceof ImageSceneDataError;
         if (
           imageSceneDataError &&
           error.code === "IMAGE_NOT_CONTAINS_SCENE_DATA" &&
           !this.isToolSupported("image")
         ) {
+          drop?.finish("failed", t("errors.imageToolNotSupported"));
           this.setState({
             isLoading: false,
             errorMessage: t("errors.imageToolNotSupported"),
@@ -11256,6 +11438,7 @@ class App extends React.Component<AppProps, AppState> {
         const errorMessage = imageSceneDataError
           ? t("alerts.cannotRestoreFromImage")
           : t("alerts.couldNotLoadInvalidFile");
+        drop?.finish("failed", errorMessage);
         this.setState({
           isLoading: false,
           errorMessage,
@@ -11266,6 +11449,10 @@ class App extends React.Component<AppProps, AppState> {
       }
 
       if (ret.type === MIME_TYPES.excalidraw) {
+        if (this.isNativeExcalidrawZHost()) {
+          await this.forwardSceneFileToNative(file, drop);
+          return;
+        }
         if (insertPosition) {
           this.addElementsFromPasteOrLibrary({
             elements: ret.data.elements,
@@ -11276,13 +11463,7 @@ class App extends React.Component<AppProps, AppState> {
           });
           return;
         }
-        if ((this.ownerWindow as any).webkit?.messageHandlers?.excalidrawZ) {
-          await this.applyExcalidrawZFileScene(ret.data);
-          return true;
-        }
-
         // Browser imports retain upstream's undoable scene replacement.
-        // Native file loading still uses the atomic bridge path above.
         syncInvalidIndices(elements.concat(ret.data.elements));
         this.store.scheduleMicroAction({
           action: CaptureUpdateAction.NEVER,
@@ -11302,7 +11483,16 @@ class App extends React.Component<AppProps, AppState> {
         return true;
       } else if (ret.type === MIME_TYPES.excalidrawlib) {
         if ((this.ownerWindow as any).webkit?.messageHandlers?.excalidrawZ) {
-          (this.ownerWindow as any).excalidrawZHelper.onLoadLibrary(ret.data);
+          const delivered = this.ownerWindow.excalidrawZHelper?.onLoadLibrary?.(
+            ret.data,
+            drop?.dropId,
+          );
+          if (!delivered) {
+            throw new Error(
+              "Could not deliver dropped library to the native host",
+            );
+          }
+          drop?.finish("forwarded");
           return; // [ExcalidrawZ] Native handles library files itself.
         }
 
@@ -11318,6 +11508,8 @@ class App extends React.Component<AppProps, AppState> {
           });
       }
     } catch (error: any) {
+      drop?.signal.throwIfAborted();
+      drop?.finish("failed", error.message);
       this.setState({ isLoading: false, errorMessage: error.message });
     }
   };
