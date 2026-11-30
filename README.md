@@ -1,5 +1,7 @@
 # Excalidraw core for ExcalidrawZ
 
+See the [upstream project](https://github.com/excalidraw/excalidraw), [SDK docs](https://plus.excalidraw.com/docs/sdk), [CLI](https://github.com/excalidraw/cli), and [MCP integration](https://github.com/excalidraw/excalidraw-mcp) for the upstream editor and its integrations.
+
 ### What's changed
 
 - Hide App bottom bar at `packages/excalidraw/components/MobileMenu.tsx` line 164.
@@ -35,7 +37,7 @@
 
 - Disable `Sitemap` plugin in `excalidraw-app/vite.config.mts` at line 57-63.
 
-- Open element-link icons with the complete URL in the first `ownerWindow.open(url, target, "noopener,noreferrer")` call at `packages/excalidraw/components/App.tsx` line 6818. Do not open a blank window and then assign `location`: Native must receive custom schemes such as `things:///` immediately, even when no window object is returned. Preserve URL normalization, local/external targets, and `onLinkOpen` cancellation. Regression coverage: `packages/excalidraw/tests/linkNavigation.test.tsx` line 44 (custom scheme, HTTPS, and local links with a null window return) and line 64 (cancelled default navigation).
+- Open element-link icons with the complete URL in the first `ownerWindow.open(url, target, "noopener,noreferrer")` call at `packages/excalidraw/components/App.tsx` line 6857. Do not open a blank window and then assign `location`: Native must receive custom schemes such as `things:///` immediately, even when no window object is returned. Preserve URL normalization, local/external targets, and `onLinkOpen` cancellation. Regression coverage: `packages/excalidraw/tests/linkNavigation.test.tsx` line 44 (custom scheme, HTTPS, and local links with a null window return) and line 64 (cancelled default navigation).
 
 - Match link-icon backgrounds to the canvas's displayed color with `applyDarkModeFilter` in `packages/excalidraw/renderer/staticScene.ts` line 281. The existing icon cache uses this final color, so light/dark themes do not share a white-background bitmap; custom backgrounds and transparency are preserved. SVG strokes, link hit areas, navigation, and image inversion behavior are unchanged. Coverage in `packages/excalidraw/tests/renderCaches.test.ts` line 210 verifies external/internal links, light/dark custom colors, theme-switch cache reuse, and transparent backgrounds.
 
@@ -457,7 +459,7 @@ Uses browser native PDF rendering with **zero external dependencies**.
 
 ### Native scene file drop
 
-- `packages/excalidraw/components/App.tsx` hides the browser file-drop overlay in the native host (line 2761) and forwards dropped `.excalidraw` files instead of replacing or merging the active scene (line 11161). JSON files recognized as Excalidraw scenes are also forwarded (line 11451). Native PNG/SVG drops insert images even when they contain embedded scene data.
+- `packages/excalidraw/components/App.tsx` hides the browser file-drop overlay in the native host (line 2761) and forwards dropped `.excalidraw` files instead of replacing or merging the active scene (line 11194). JSON files recognized as Excalidraw scenes are also forwarded (line 11484). Native PNG/SVG drops insert images even when they contain embedded scene data.
 - `excalidraw-app/excalidrawZ/load+save.js` (line 624) posts `{ event: "onDropExcalidrawFile", data: { fileName, fileSize, dataString } }` over the existing WebKit bridge. `fileSize` is in bytes; `dataString` is the original file decoded as UTF-8. The host validates the file and chooses where to open or import it. No reply is required, and the Web canvas and current file ID are unchanged even if delivery fails.
 
 ### Native file drop notifications
@@ -465,5 +467,11 @@ Uses browser native PDF rendering with **zero external dependencies**.
 - After adding both message handlers, call `window.excalidrawZHelper.setNativeFileDropNotificationsEnabled(true)` (`excalidraw-app/excalidrawZ/index.js` line 630). Notifications are off by default. Only native canvas file drops are tracked, not text or simulated image imports.
 - `excalidraw-app/excalidrawZ/nativeFileDrop.ts` (line 71) sends `onFileDropStarted` before reading file contents. Its `data` is `{ dropId, files: [{ fileName, fileSize, mimeType }], sceneX, sceneY }`. `files` may be empty when WebKit supplies no metadata. `dropId` is per drop, not per file. Coordinates are captured in scene units at drop time.
 - `onFileDropFinished` has `data: { dropId, status, message? }`. Web reports `handled`, `ignored`, `failed`, `cancelled`, or `forwarded`. `forwarded` only means Web posted the payload; Swift owns completion. When notifications are enabled, `onDropPDF`, `onDropExcalidrawFile`, and `onLoadLibrary` carry the same `data.dropId`. No acknowledgement is required.
-- The host can call `window.excalidrawZHelper.cancelNativeFileDrop(dropId)` (`excalidraw-app/excalidrawZ/index.js` line 632). `{ cancelled: true }` means Web accepted cancellation and emits `onFileDropFinished` with `status: "cancelled"`. `{ cancelled: false }` means the drop is no longer pending in Web or the ID is unknown. Swift should still cancel its own work and discard a late payload for that ID. Cancellation aborts active file readers; image decode or other work that cannot be interrupted is discarded before insertion (`packages/excalidraw/components/App.tsx` line 11031), leaving no placeholders or undo entries.
+- The host can call `window.excalidrawZHelper.cancelNativeFileDrop(dropId)` (`excalidraw-app/excalidrawZ/index.js` line 632). `{ cancelled: true }` means Web accepted cancellation and emits `onFileDropFinished` with `status: "cancelled"`. `{ cancelled: false }` means the drop is no longer pending in Web or the ID is unknown. Swift should still cancel its own work and discard a late payload for that ID. Cancellation aborts active file readers; image decode or other work that cannot be interrupted is discarded before insertion (`packages/excalidraw/components/App.tsx` line 11064), leaving no placeholders or undo entries.
 - PDF drop encoding uses the browser's async data URL reader instead of a JS byte loop (`excalidraw-app/excalidrawZ/pdf.js` line 235). The existing `base64Data` format is unchanged. Drop ordering and compatibility coverage starts at `packages/excalidraw/tests/fileDrop.test.tsx` line 287, and cancellation coverage at line 463.
+
+### Upstream sync — 2026-11-30
+
+- Integrate eight upstream commits from `9c2e462ec..a0d99e719` through origin master `d86957f53`. Keep the ExcalidrawZ integration notes in this README and link to the refreshed upstream documentation above.
+- Plain multiline text pastes as one element with a toast action to split it. The choice can be remembered in app state. See `packages/excalidraw/components/App.clipboard.ts` near lines 445 and 669. Toast creation and cancellation use the mounted element's window in `packages/excalidraw/components/Toast.tsx` near lines 56 and 63.
+- Add Alt inline binding for elbow arrows in `packages/excalidraw/components/App.tsx` near line 5556, keep groups intact during drags inside the same frame in `packages/excalidraw/components/App.selectionTool.ts` near line 1196, and free the WebAssembly result after subsetting export fonts in `packages/excalidraw/subset/woff2/woff2-loader.ts` near line 21.
