@@ -1,5 +1,7 @@
 # Excalidraw core for ExcalidrawZ
 
+See the [upstream project](https://github.com/excalidraw/excalidraw), [SDK docs](https://plus.excalidraw.com/docs/sdk), [CLI](https://github.com/excalidraw/cli), and [MCP integration](https://github.com/excalidraw/excalidraw-mcp) for the upstream editor and its integrations.
+
 ### What's changed
 
 - Hide App bottom bar at `packages/excalidraw/components/MobileMenu.tsx` line 164.
@@ -383,3 +385,9 @@ Uses browser native PDF rendering with **zero external dependencies**.
 - Preserve the ExcalidrawZ imperative file-scene API alongside upstream's UI configuration in `packages/excalidraw/components/App.tsx` near line 485. Native `ui={false}`, saved-camera restore, viewport insets, file/library bridges, host-owned search, and math/PDF rendering remain in the core base. The minimap Worker and timing use the editor owner window in `packages/excalidraw/components/Minimap/minimap-controller.chunk.ts` near lines 106 and 359.
 - Keep ExcalidrawZ's PWA/Sitemap exclusion in `excalidraw-app/vite.config.mts` and its deleted `public/robots.txt`; upstream's service-worker fallback, sitemap, and robots changes target the public Excalidraw website. The new route for cloud export remains in `excalidraw-app/app_routes.ts` near line 9 and `vercel.json`.
 - Adopt upstream's window-blur and external scene-update handling for text editing in `packages/excalidraw/wysiwyg/textWysiwyg.tsx` near lines 1220 and 1453, with cross-document focus coverage in `packages/excalidraw/tests/crossDocument.test.tsx` near line 79.
+
+### Upstream sync — 2026-11-30
+
+- Integrate eight upstream commits from `9c2e462ec..a0d99e719` through origin master `d86957f53`. Keep the ExcalidrawZ integration notes in this README and link to the refreshed upstream documentation above.
+- Plain multiline text pastes as one element with a toast action to split it. The choice can be remembered in app state. See `packages/excalidraw/components/App.clipboard.ts` near lines 445 and 669. Toast creation and cancellation use the mounted element's window in `packages/excalidraw/components/Toast.tsx` near lines 56 and 63.
+- Add Alt inline binding for elbow arrows in `packages/excalidraw/components/App.tsx` near line 5556, keep groups intact during drags inside the same frame in `packages/excalidraw/components/App.selectionTool.ts` near line 1196, and free the WebAssembly result after subsetting export fonts in `packages/excalidraw/subset/woff2/woff2-loader.ts` near line 21.
