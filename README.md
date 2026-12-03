@@ -328,6 +328,11 @@ Uses browser native PDF rendering with **zero external dependencies**.
 - Keep a thin ExcalidrawZ pointer input hook that only observes events: `excalidraw-app/excalidrawZ/interaction.js` line 121-128 and line 186-198 forwards document pointer phases, `excalidraw-app/excalidrawZ/index.js` line 679 exposes `_pointerInputHook`, and `packages/excalidraw/components/App.tsx` line 3974-3977, line 4056-4062, line 5265-5282, line 7915, line 8694, line 9164, and line 9207 wires and invokes the hook through `ownerWindow` while ignoring return values. The hook does not call `preventDefault()`, stop propagation, release pointer capture, switch tools, or mutate pan state.
 - Add `window.excalidrawZHelper.clearPreviousSelection()` in `excalidraw-app/excalidrawZ/elements.js` line 337-348 and expose it from `excalidraw-app/excalidrawZ/index.js` line 116 and line 758. It clears only Excalidraw's cached `previousSelectedElementIds`, leaving the current selection unchanged, so a host that explicitly deselects elements when entering edit mode can prevent a later touch pan/zoom gesture from restoring them. The helper is declared in `packages/excalidraw/global.d.ts` line 167.
 
+### Freehand Auto-Close
+
+- After the helper is ready, Swift can call `window.excalidrawZHelper.setFreehandAutoCloseEnabled(enabled)` (`excalidraw-app/excalidrawZ/index.js` line 712; `packages/excalidraw/global.d.ts` line 124). The current editor defaults to `true`; only Swift persists the preference.
+- Capture the preference at the start of each freehand stroke (`excalidraw-app/excalidrawZ/freehandAutoClose.ts` line 19; `packages/excalidraw/components/App.tsx` line 8638). When disabled, `packages/excalidraw/actions/actionFinalize.tsx` line 333 skips endpoint snapping and keeps the captured points and pressures. Existing strokes, lines, polylines, and the default browser behavior are unchanged.
+
 ### State Change Bridge
 
 - Change `onStateChanged` to split content/appState dirty tracking in `excalidraw-app/excalidrawZ/index.js` line 189-323 and line 341-405:

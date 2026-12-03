@@ -45,6 +45,8 @@ import { done } from "../components/icons";
 import { TOGGLE_TOOLS } from "../components/Tools";
 import { IconButton } from "../components/IconButton";
 
+import { shouldAutoCloseFreehandStroke } from "../../../excalidraw-app/excalidrawZ/freehandAutoClose";
+
 import { register } from "./register";
 
 import type { AppState } from "../types";
@@ -328,9 +330,12 @@ export const actionFinalize = register<FormData>({
         // If the multi point line closes the loop,
         // set the last point to first point.
         // This ensures that loop remains closed at different scales.
-        const isLoop = isPathALoop(element.points, appState.zoom.value);
+        const shouldSnap =
+          isLineElement(element) ||
+          (isFreeDrawElement(element) &&
+            shouldAutoCloseFreehandStroke(element));
 
-        if (isLoop && (isLineElement(element) || isFreeDrawElement(element))) {
+        if (shouldSnap && isPathALoop(element.points, appState.zoom.value)) {
           const linePoints = element.points;
           const firstPoint = linePoints[0];
           const points: LocalPoint[] = linePoints.map((p, index) =>

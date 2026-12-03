@@ -121,6 +121,7 @@ interface Window {
       enabled: boolean;
     };
     cancelNativeFileDrop?: (dropId: string) => { cancelled: boolean };
+    setFreehandAutoCloseEnabled: (enabled: boolean) => void;
     currentFileId?: string;
     loadFileBuffer: (
       buffer: number[] | ArrayBuffer | Uint8Array,

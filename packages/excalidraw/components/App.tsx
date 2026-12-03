@@ -382,6 +382,7 @@ import {
 
 import { waitForExcalidrawZSceneReady } from "../../../excalidraw-app/excalidrawZ/sceneReady";
 import { cancelNativePasteRequests } from "../../../excalidraw-app/excalidrawZ/nativePaste";
+import { captureFreehandAutoClose } from "../../../excalidraw-app/excalidrawZ/freehandAutoClose";
 import {
   startNativeFileDrop,
   type NativeFileDrop,
@@ -8634,6 +8635,7 @@ class App extends React.Component<AppProps, AppState> {
       pressures: simulatePressure ? [] : [event.pressure],
     });
 
+    captureFreehandAutoClose(this.api, element);
     this.insertNewElement(element);
 
     this.setState((prevState) => {

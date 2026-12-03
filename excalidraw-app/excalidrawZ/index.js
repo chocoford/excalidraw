@@ -1,5 +1,6 @@
 import "./clipboard";
 import { completeNativePaste, setNativePasteEnabled } from "./nativePaste";
+import { setFreehandAutoCloseForEditor } from "./freehandAutoClose";
 import {
   cancelNativeFileDrop,
   setNativeFileDropNotificationsEnabled,
@@ -708,6 +709,12 @@ window.excalidrawZHelper = {
   togglePencilInterationMode,
   setPointerInputPolicy,
   getPointerInputPolicy,
+  setFreehandAutoCloseEnabled: (enabled) => {
+    const api = window.excalidrawZHelper?._api;
+    if (api) {
+      setFreehandAutoCloseForEditor(api, enabled);
+    }
+  },
   _pointerInputHook: null,
 
   shouldHideActionsMenu: false,
