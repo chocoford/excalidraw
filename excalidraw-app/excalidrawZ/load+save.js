@@ -109,6 +109,7 @@ const registerFileLoadRequest = ({ requestId, fileId, startedAt }) => {
     requestId: normalizedRequestId,
     fileId,
     startedAt,
+    stage: "read-file",
     settled: false,
     error: null,
     timer: null,
@@ -180,10 +181,7 @@ const registerFileLoadRequest = ({ requestId, fileId, startedAt }) => {
   };
 
   request.timer = setTimeout(() => {
-    request.cancel(
-      "timeout",
-      "load timed out — file may be invalid, rejected, or empty",
-    );
+    request.cancel("timeout", `load timed out during ${request.stage}`);
   }, DEFAULT_LOAD_TIMEOUT_MS);
 
   fileLoadRequests.set(normalizedRequestId, request);
@@ -222,11 +220,11 @@ const loadSerializedFile = async ({
   const startedAt = Date.now();
   const request = registerFileLoadRequest({ requestId, fileId, startedAt });
   cancelNativePasteRequests();
-  const endStateChangeSuppression =
-    window.excalidrawZHelper?._beginStateChangeSuppression?.();
+  const helper = window.excalidrawZHelper;
+  const endStateChangeSuppression = helper?._beginStateChangeSuppression?.();
 
   try {
-    const api = getAPI();
+    const api = helper?._api;
     if (!api?._excalidrawZ?.applyFileScene) {
       throw new Error(`${source}: ExcalidrawZ file API not ready`);
     }
@@ -249,7 +247,7 @@ const loadSerializedFile = async ({
 
     // Reloading the active file preserves the live camera, not a potentially
     // stale localStorage snapshot.
-    if (fileId && window.excalidrawZHelper.currentFileId === fileId) {
+    if (fileId && helper.currentFileId === fileId) {
       const appState = api.getAppState();
       content.appState = {
         ...content.appState,
@@ -259,12 +257,14 @@ const loadSerializedFile = async ({
       };
     }
 
+    request.stage = "read-referenced-files";
     const relativeFiles = await request.wait(
       getRelativeFiles(content.elements || []),
     );
     request.assertCurrent();
     content.files = { ...content.files, ...relativeFiles };
 
+    request.stage = "normalize-file";
     const blob = new Blob([JSON.stringify(content)], {
       type: MIME_TYPES.excalidraw,
     });
@@ -275,6 +275,7 @@ const loadSerializedFile = async ({
     file = await request.wait(normalizeFile(file));
     request.assertCurrent();
 
+    request.stage = "restore-scene";
     const restored = await request.wait(
       loadSceneOrLibraryFromBlob(
         file,
@@ -298,19 +299,17 @@ const loadSerializedFile = async ({
       throw new Error(`${source}: invalid Excalidraw file`);
     }
 
-    // Final guard before the only operation that mutates the live scene.
+    // No await after this guard: applying the scene and changing its identity
+    // must finish in the same commit, before any later load can supersede it.
     request.assertCurrent();
-    const { elementCount } = await request.wait(
-      api._excalidrawZ.applyFileScene(restored.data),
+    const { elementCount } = api._excalidrawZ.applyFileScene(
+      restored.data,
+      () => {
+        if (fileId !== undefined) {
+          helper.currentFileId = fileId;
+        }
+      },
     );
-    request.assertCurrent();
-
-    // The file identity changes only after the scene, its image cache, and the
-    // final rendered frame have completed.
-    if (fileId !== undefined) {
-      window.excalidrawZHelper.currentFileId = fileId;
-    }
-
     return request.succeed(elementCount);
   } catch (error) {
     throw request.fail(error);

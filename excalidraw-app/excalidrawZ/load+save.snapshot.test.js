@@ -172,18 +172,20 @@ describe("loadFileBuffer completion", () => {
   };
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     delete window.excalidrawZHelper;
   });
 
-  it("waits for async scene application before updating the file identity", async () => {
+  it("switches the file identity in the scene commit", async () => {
     mockFileRestore();
 
-    let resolveApplication;
-    const application = new Promise((resolve) => {
-      resolveApplication = resolve;
+    const applyFileScene = vi.fn((data, onSceneApplied) => {
+      expect(window.excalidrawZHelper.currentFileId).toBe("previous-file");
+      onSceneApplied();
+      expect(window.excalidrawZHelper.currentFileId).toBe("next-file");
+      return { elementCount: data.elements.length };
     });
-    const applyFileScene = vi.fn(() => application);
     window.excalidrawZHelper = {
       currentFileId: "previous-file",
       _beginStateChangeSuppression: vi.fn(() => vi.fn()),
@@ -194,47 +196,34 @@ describe("loadFileBuffer completion", () => {
       },
     };
 
-    let settled = false;
-    const loadPromise = loadFileBuffer(
-      new TextEncoder().encode("{}"),
-      "next-file",
-      "load-request",
-    );
-    loadPromise.then(
-      () => {
-        settled = true;
-      },
-      () => {
-        settled = true;
-      },
-    );
-
-    await vi.waitFor(() => {
-      expect(applyFileScene).toHaveBeenCalledTimes(1);
-    });
-    expect(settled).toBe(false);
-    expect(window.excalidrawZHelper.currentFileId).toBe("previous-file");
-
-    resolveApplication({ elementCount: 1 });
-    await expect(loadPromise).resolves.toMatchObject({
+    await expect(
+      loadFileBuffer(
+        new TextEncoder().encode("{}"),
+        "next-file",
+        "load-request",
+      ),
+    ).resolves.toMatchObject({
       requestId: "load-request",
       fileId: "next-file",
       elementCount: 1,
     });
+    expect(applyFileScene).toHaveBeenCalledTimes(1);
     expect(window.excalidrawZHelper.currentFileId).toBe("next-file");
   });
 
-  it("does not let superseded async scene application finish the old load", async () => {
+  it("never applies a superseded scene after its restore finishes", async () => {
     mockFileRestore();
 
-    let resolveFirstApplication;
-    const firstApplication = new Promise((resolve) => {
-      resolveFirstApplication = resolve;
+    let resolveFirstRestore;
+    const firstRestore = new Promise((resolve) => {
+      resolveFirstRestore = resolve;
     });
-    const applyFileScene = vi
-      .fn()
-      .mockReturnValueOnce(firstApplication)
-      .mockResolvedValueOnce({ elementCount: 1 });
+    const restore = vi.mocked(blobData.loadSceneOrLibraryFromBlob);
+    restore.mockReturnValueOnce(firstRestore);
+    const applyFileScene = vi.fn((data, onSceneApplied) => {
+      onSceneApplied();
+      return { elementCount: data.elements.length };
+    });
     window.excalidrawZHelper = {
       currentFileId: "previous-file",
       _beginStateChangeSuppression: vi.fn(() => vi.fn()),
@@ -251,8 +240,9 @@ describe("loadFileBuffer completion", () => {
       "first-request",
     );
     await vi.waitFor(() => {
-      expect(applyFileScene).toHaveBeenCalledTimes(1);
+      expect(restore).toHaveBeenCalledTimes(1);
     });
+    expect(applyFileScene).not.toHaveBeenCalled();
 
     const secondLoad = loadFileBuffer(
       new TextEncoder().encode("{}"),
@@ -272,6 +262,43 @@ describe("loadFileBuffer completion", () => {
     });
     expect(window.excalidrawZHelper.currentFileId).toBe("second-file");
 
-    resolveFirstApplication({ elementCount: 1 });
+    resolveFirstRestore({
+      type: MIME_TYPES.excalidraw,
+      data: { elements: [], appState: {}, files: {} },
+    });
+    await firstRestore;
+    expect(applyFileScene).toHaveBeenCalledTimes(1);
+    expect(window.excalidrawZHelper.currentFileId).toBe("second-file");
+  });
+
+  it("reports the stalled stage and leaves the active scene alone on timeout", async () => {
+    vi.useFakeTimers();
+    const readFiles = vi
+      .spyOn(indexDB, "getRelativeFiles")
+      .mockReturnValue(new Promise(() => {}));
+    const applyFileScene = vi.fn();
+    const endSuppression = vi.fn();
+    window.excalidrawZHelper = {
+      currentFileId: "active-file",
+      _beginStateChangeSuppression: () => endSuppression,
+      _api: { _excalidrawZ: { applyFileScene } },
+    };
+
+    const failed = expect(
+      loadFileBuffer(
+        new TextEncoder().encode("{}"),
+        "next-file",
+        "stalled-request",
+      ),
+    ).rejects.toMatchObject({
+      status: "timeout",
+      message: "load timed out during read-referenced-files",
+    });
+    expect(readFiles).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await failed;
+    expect(applyFileScene).not.toHaveBeenCalled();
+    expect(window.excalidrawZHelper.currentFileId).toBe("active-file");
+    expect(endSuppression).toHaveBeenCalledTimes(1);
   });
 });

@@ -494,9 +494,10 @@ type ExcalidrawZImperativeAPI = ExcalidrawImperativeAPI & {
     waitForSceneReady: (signal: AbortSignal) => Promise<void>;
     applyFileScene: (
       data: Awaited<ReturnType<typeof loadFromBlob>>,
-    ) => Promise<{
+      onSceneApplied: () => void,
+    ) => {
       elementCount: number;
-    }>;
+    };
   };
 };
 
@@ -680,7 +681,6 @@ class App extends React.Component<AppProps, AppState> {
 
   public files: BinaryFiles = {};
   public imageCache: AppClassProperties["imageCache"] = new Map();
-  private latestImageCacheUpdate: Promise<void> = Promise.resolve();
   private iFrameRefs = new Map<ExcalidrawElement["id"], HTMLIFrameElement>();
   /**
    * Indicates whether the embeddable's url has been validated for rendering.
@@ -3396,7 +3396,7 @@ class App extends React.Component<AppProps, AppState> {
 
     if (actionResult.files) {
       this.addMissingFiles(actionResult.files, actionResult.replaceFiles);
-      this.latestImageCacheUpdate = this.addNewImagesToImageCache();
+      this.addNewImagesToImageCache();
     }
 
     if (actionResult.appState || editingTextElement || this.state.contextMenu) {
@@ -11550,43 +11550,29 @@ class App extends React.Component<AppProps, AppState> {
   };
 
   /** [ExcalidrawZ] Atomically applies an already-restored native file scene. */
-  private applyExcalidrawZFileScene = async (
+  private applyExcalidrawZFileScene = (
     data: Awaited<ReturnType<typeof loadFromBlob>>,
+    onSceneApplied: () => void,
   ) => {
-    const previousElements = this.scene.getElementsIncludingDeleted();
+    if (this.unmounted) {
+      throw new Error(
+        "Excalidraw editor was unmounted before the file applied",
+      );
+    }
+    syncInvalidIndices(data.elements);
 
-    this.resetScene();
-    // Restore fractional indices by mutating the incoming elements before the
-    // scene receives them.
-    syncInvalidIndices(previousElements.concat(data.elements));
-
-    // Only update the store snapshot for the old elements. Capturing the new
-    // scene here would duplicate fractional indices on undo.
-    this.store.scheduleMicroAction({
-      action: CaptureUpdateAction.NEVER,
-      elements: previousElements,
-      appState: undefined,
+    // Commit the new baseline before the host resumes change notifications.
+    // Media and paint readiness are handled by waitForSceneReady separately.
+    flushSync(() => {
+      this.resetScene();
+      this.syncActionResult({
+        ...data,
+        appState: { ...data.appState, isLoading: false },
+        replaceFiles: true,
+        captureUpdate: CaptureUpdateAction.NEVER,
+      });
+      onSceneApplied();
     });
-
-    this.setState({ isLoading: true });
-    this.latestImageCacheUpdate = Promise.resolve();
-    this.syncActionResult({
-      ...data,
-      appState: {
-        ...(data.appState || this.state),
-        isLoading: false,
-      },
-      replaceFiles: true,
-      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
-    });
-    const imageCacheUpdate = this.latestImageCacheUpdate;
-    await imageCacheUpdate;
-    await new Promise<void>((resolve) => {
-      requestAnimationFrame(() => resolve());
-    });
-    setTimeout(() => {
-      this.resetHistory();
-    }, 200);
 
     return { elementCount: data.elements.length };
   };
