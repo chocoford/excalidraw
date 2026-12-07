@@ -1,4 +1,4 @@
-import { restoreElements } from "@excalidraw/excalidraw/data/restore";
+import { restoreElements } from "../../packages/excalidraw/data/restore";
 
 import { sendMessage } from "./message";
 

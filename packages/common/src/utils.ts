@@ -2,27 +2,21 @@ import { average } from "@excalidraw/math";
 
 import type { GlobalCoord } from "@excalidraw/math";
 
-import type { FontFamilyValues, FontString } from "@excalidraw/element/types";
-
-import type {
-  ActiveTool,
-  AppState,
-  ToolType,
-  UnsubscribeCallback,
-  Zoom,
-} from "@excalidraw/excalidraw/types";
-
 import {
   DEFAULT_VERSION,
   ENV,
   FONT_FAMILY,
   getFontFamilyFallbacks,
+  getCustomFontCSSFamily,
+  isCustomFontFamily,
+  isNativeFontFamily,
   WINDOWS_EMOJI_FALLBACK_FONT,
 } from "./constants";
 
 import type { MaybePromise, ResolutionType } from "./utility-types";
+import type { FontString, UnsubscribeCallback, Zoom } from "./types";
 
-import type { EVENT } from "./constants";
+import type { EVENT, FontFamily } from "./constants";
 
 let mockDateTime: string | null = null;
 
@@ -137,17 +131,34 @@ export const isWritableElement = (
 export const getFontFamilyString = ({
   fontFamily,
 }: {
-  fontFamily: FontFamilyValues;
+  fontFamily: FontFamily;
 }) => {
+  if (isNativeFontFamily(fontFamily)) {
+    // Quote the system name as one CSS family, regardless of punctuation.
+    return `"${fontFamily.replace(
+      // eslint-disable-next-line no-control-regex
+      /["\\\x00-\x1f\x7f]/g,
+      (char) => `\\${char.charCodeAt(0).toString(16)} `,
+    )}"`;
+  }
+  // Custom font - referred to by its generated CSS name, never by the id
+  // itself (see `getCustomFontCSSFamily`), plus the generic fallbacks. Also
+  // covers a string we can't resolve (i.e. a bare "Comic Sans MS" kept by
+  // `restore`): its generated name matches no font, so it renders in the
+  // fallbacks on every machine rather than in whatever happens to be installed
+  if (isCustomFontFamily(fontFamily)) {
+    const fallbacks = getFontFamilyFallbacks(fontFamily);
+    return `${getCustomFontCSSFamily(fontFamily)}${fallbacks
+      .map((x) => `, ${x}`)
+      .join("")}`;
+  }
+
   for (const [fontFamilyString, id] of Object.entries(FONT_FAMILY)) {
     if (id === fontFamily) {
       return `${fontFamilyString}${getFontFamilyFallbacks(id)
         .map((x) => `, ${x}`)
         .join("")}`;
     }
-  }
-  if (typeof fontFamily === "string") {
-    return `'${fontFamily}'`;
   }
   return WINDOWS_EMOJI_FALLBACK_FONT;
 };
@@ -158,10 +169,10 @@ export const getFontString = ({
   fontFamily,
 }: {
   fontSize: number;
-  fontFamily: FontFamilyValues;
+  fontFamily: FontFamily;
 }) => {
   const fontString = `${fontSize}px ${getFontFamilyString({
-    fontFamily 
+    fontFamily,
   })}` as FontString;
   return fontString;
 };
@@ -295,43 +306,6 @@ export const removeSelection = () => {
 };
 
 export const distance = (x: number, y: number) => Math.abs(x - y);
-
-export const isSelectionLikeTool = (type: ToolType | "custom") => {
-  return type === "selection" || type === "lasso";
-};
-
-export const updateActiveTool = (
-  appState: Pick<AppState, "activeTool">,
-  data: ((
-    | {
-        type: ToolType;
-      }
-    | { type: "custom"; customType: string }
-  ) & { locked?: boolean; fromSelection?: boolean }) & {
-    lastActiveTool?: ActiveTool | null;
-  },
-): AppState["activeTool"] => {
-  if (data.type === "custom") {
-    return {
-      ...appState.activeTool,
-      type: "custom",
-      customType: data.customType,
-      locked: data.locked ?? appState.activeTool.locked,
-    };
-  }
-
-  return {
-    ...appState.activeTool,
-    lastActiveTool:
-      data.lastActiveTool === undefined
-        ? appState.activeTool.lastActiveTool
-        : data.lastActiveTool,
-    type: data.type,
-    customType: null,
-    locked: data.locked ?? appState.activeTool.locked,
-    fromSelection: data.fromSelection ?? false,
-  };
-};
 
 export const isFullScreen = () =>
   document.fullscreenElement?.nodeName === "HTML";

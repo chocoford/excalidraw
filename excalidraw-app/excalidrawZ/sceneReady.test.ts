@@ -29,7 +29,7 @@ const makeApp = (image?: HTMLImageElement | Promise<HTMLImageElement>) => {
           : [],
     },
     imageCache: new Map([[fileId, { image, mimeType: "image/png" }]]),
-    fonts: { loadSceneFonts, onLoaded },
+    fonts: { instance: { loadSceneFonts, onLoaded } },
     forceUpdate,
   };
   return {

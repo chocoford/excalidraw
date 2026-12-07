@@ -1,9 +1,10 @@
 import { MIME_TYPES } from "@excalidraw/common";
+
+import { blobToArrayBuffer } from "../../packages/excalidraw/data/arrayBuffer";
 import {
-  blobToArrayBuffer,
   loadSceneOrLibraryFromBlob,
   normalizeFile,
-} from "@excalidraw/excalidraw/data/blob";
+} from "../../packages/excalidraw/data/blob";
 
 import { sendMessage } from "./message";
 import { getRelativeFiles } from "./indexdb+";

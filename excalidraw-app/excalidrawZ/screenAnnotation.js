@@ -13,8 +13,9 @@ import {
   newFrameElement,
   newImageElement,
 } from "@excalidraw/element";
-import { serializeAsJSON } from "@excalidraw/excalidraw/data/json";
-import { restoreElements } from "@excalidraw/excalidraw/data/restore";
+
+import { serializeAsJSON } from "../../packages/excalidraw/data/json";
+import { restoreElements } from "../../packages/excalidraw/data/restore";
 
 import { focusElements } from "./camera";
 import { CaptureUpdate } from "./elements";
@@ -270,11 +271,7 @@ const createBitmapDocument = (api, image, captureRect) => {
     frameName: "Screen Annotation 1",
   });
 
-  let elements = addElementsToFrame(
-    [screenshot, frame],
-    [screenshot],
-    frame,
-  );
+  let elements = addElementsToFrame([screenshot, frame], [screenshot], frame);
   elements = restoreElements(elements, null, { repairBindings: true });
 
   return serializeDocument(
@@ -309,11 +306,7 @@ export const createScreenAnnotationDocument = ({
 
   const documentMode = mode ?? "raw";
   if (documentMode === "bitmap") {
-    return createBitmapDocument(
-      api,
-      image,
-      selectionRect ?? viewportRect,
-    );
+    return createBitmapDocument(api, image, selectionRect ?? viewportRect);
   }
   if (documentMode !== "raw") {
     throw new TypeError(
