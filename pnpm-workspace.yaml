@@ -21,3 +21,5 @@ allowBuilds:
   core-js: true
   esbuild: true
   protobufjs: true
+  # Wrangler's locked Cloudflare runtime installs its platform binary.
+  "workerd@1.20260811.1": true
