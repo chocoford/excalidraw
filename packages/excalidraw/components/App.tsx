@@ -1,8 +1,8 @@
 import clsx from "clsx";
 import throttle from "lodash.throttle";
-import React, { useContext } from "react";
+import React from "react";
 import { flushSync } from "react-dom";
-import rough from "roughjs/bin/rough";
+import { rough } from "@excalidraw/sloppy";
 import { nanoid } from "nanoid";
 
 import { clamp, pointFrom, pointDistance } from "@excalidraw/math";
@@ -59,7 +59,6 @@ import {
   viewportCoordsToSceneCoords,
   wrapEvent,
   updateObject,
-  updateActiveTool,
   isTransparent,
   muteFSAbortError,
   isTestEnv,
@@ -85,20 +84,18 @@ import {
   deriveStylesPanelMode,
   isIOS,
   isBrave,
-  isSafari,
   type EditorInterface,
   type StylesPanelMode,
   loadDesktopUIModePreference,
   setDesktopUIMode,
-  isSelectionLikeTool,
   oneOf,
   getStrokeWidthByKey,
 } from "@excalidraw/common";
 
 import {
-  getObservedAppState,
   getCommonBounds,
   bindOrUnbindBindingElements,
+  getElbowDragEnclosingIds,
   getHoveredElementForBinding,
   isBindingEnabled,
   updateBoundElements,
@@ -154,11 +151,9 @@ import {
   updateImageCache as _updateImageCache,
   getBoundTextElement,
   getContainerCenter,
-  getContainerElement,
   getColorUpdate,
   getStickyNoteMinSize,
   isValidTextContainer,
-  redrawTextBoundingBox,
   hasBoundingBox,
   getFrameChildrenInsertionIndex,
   isCursorInFrame,
@@ -191,14 +186,10 @@ import {
   dragNewElement,
   getDragOffsetXY,
   Scene,
-  Store,
-  CaptureUpdateAction,
   type ElementUpdate,
   hitElementBoundingBox,
   isLineElement,
   isSimpleArrow,
-  StoreDelta,
-  type ApplyToOptions,
   positionElementsOnGrid,
   calculateFixedPointForNonElbowArrowBinding,
   bindOrUnbindBindingElement,
@@ -216,6 +207,16 @@ import {
   getBindingStrategyForDraggingBindingElementEndpoints,
   isNonDeletedElement,
 } from "@excalidraw/element";
+
+import { History } from "@excalidraw/history";
+
+import { Store, StoreDelta } from "@excalidraw/history";
+
+import { CaptureUpdateAction } from "@excalidraw/history";
+
+import { getObservedAppState } from "@excalidraw/history";
+
+import { type ApplyToOptions } from "@excalidraw/history";
 
 import type { GlobalPoint, LocalPoint } from "@excalidraw/math";
 
@@ -252,6 +253,8 @@ import type {
 } from "@excalidraw/element";
 
 import type { Mutable, ValueOf } from "@excalidraw/common/utility-types";
+
+import type { RoughCanvas } from "@excalidraw/sloppy";
 
 import {
   actionAddToLibrary,
@@ -303,7 +306,11 @@ import { actionToggleViewMode } from "../actions/actionToggleViewMode";
 import { ActionManager } from "../actions/manager";
 import { actions } from "../actions/register";
 import { trackEvent } from "../analytics";
-import { getDefaultAppState, isEraserActive } from "../appState";
+import {
+  getDefaultAppState,
+  getDefaultExportScale,
+  isEraserActive,
+} from "../appState";
 import {
   copyTextToSystemClipboard,
   parseDataTransferEvent,
@@ -317,7 +324,6 @@ import {
   copyElementRenderOverrides,
   getElementRenderOffsets,
 } from "../renderOverrides";
-import { History } from "../history";
 import { defaultLang, getLanguage, languages, setLanguage, t } from "../i18n";
 
 import {
@@ -327,8 +333,8 @@ import {
   hasBackground,
   isSomeElementSelected,
 } from "../scene";
+import { blobToArrayBuffer } from "../data/arrayBuffer";
 import {
-  blobToArrayBuffer,
   dataURLToString,
   generateIdFromFile,
   getDataURL,
@@ -349,7 +355,6 @@ import {
   Hyperlink,
 } from "../components/hyperlink/Hyperlink";
 
-import { Fonts } from "../fonts";
 import { editorJotaiStore, type WritableAtom } from "../editor-jotai";
 import { ImageSceneDataError } from "../errors";
 import {
@@ -389,6 +394,7 @@ import {
 } from "../../../excalidraw-app/excalidrawZ/nativeFileDrop";
 // @ts-ignore
 import { didToggleToolLock } from "../../../excalidraw-app/excalidrawZ/index";
+import { updateActiveTool, isSelectionLikeTool } from "../appState";
 
 import ConvertElementTypePopup, {
   getConversionTypeFromElements,
@@ -407,6 +413,7 @@ import { AppCursor } from "./App.cursor";
 import { AppDrawShape } from "./App.drawshape";
 import { AppDuplicate } from "./App.duplicate";
 import { AppFlowchart } from "./App.flowchart";
+import { AppFonts } from "./App.fonts";
 import { AppModifiers } from "./App.modifiers";
 import { AppPan } from "./App.pan";
 import { AppViewport, RIGHT_SIDEBAR_WIDTH } from "./App.viewport";
@@ -445,6 +452,19 @@ import { AppStateObserver, type OnStateChange } from "./AppStateObserver";
 import { findShapeByKey, TOGGLE_TOOLS } from "./Tools";
 
 import UnlockPopup from "./UnlockPopup";
+
+import {
+  AppContext,
+  AppPropsContext,
+  editorInterfaceContextInitialValue,
+  EditorInterfaceContext,
+  ExcalidrawContainerContext,
+  ExcalidrawElementsContext,
+  ExcalidrawAppStateContext,
+  ExcalidrawSetAppStateContext,
+  ExcalidrawActionManagerContext,
+  ExcalidrawAPIContext,
+} from "./App.context";
 
 import type { ExcalidrawLibraryIds } from "../data/types";
 
@@ -486,7 +506,6 @@ import type {
   UIConfig,
   UIControl,
 } from "../types";
-import type { RoughCanvas } from "roughjs/bin/canvas";
 import type { Action, ActionResult } from "../actions/types";
 
 type ExcalidrawZImperativeAPI = ExcalidrawImperativeAPI & {
@@ -504,91 +523,11 @@ type ExcalidrawZImperativeAPI = ExcalidrawImperativeAPI & {
 const isUIConfig = (ui: AppProps["ui"]): ui is UIConfig =>
   typeof ui === "object" && ui !== null;
 
-const AppContext = React.createContext<AppClassProperties>(null!);
-const AppPropsContext = React.createContext<AppProps>(null!);
-
-const editorInterfaceContextInitialValue: EditorInterface = {
-  formFactor: "desktop",
-  desktopUIMode: "full",
-  userAgent: createUserAgentDescriptor(
-    typeof navigator !== "undefined" ? navigator.userAgent : "",
-  ),
-  isTouchScreen: false,
-  canFitSidebar: false,
-  isLandscape: true,
-};
-const EditorInterfaceContext = React.createContext<EditorInterface>(
-  editorInterfaceContextInitialValue,
-);
-EditorInterfaceContext.displayName = "EditorInterfaceContext";
-
 const editorLifecycleEventBehavior = {
   "editor:mount": { cardinality: "once", replay: "last" },
   "editor:initialize": { cardinality: "once", replay: "last" },
   "editor:unmount": { cardinality: "once", replay: "last" },
 } as const;
-
-export const ExcalidrawContainerContext = React.createContext<{
-  container: HTMLDivElement | null;
-  id: string | null;
-}>({ container: null, id: null });
-ExcalidrawContainerContext.displayName = "ExcalidrawContainerContext";
-
-const ExcalidrawElementsContext = React.createContext<
-  readonly NonDeletedExcalidrawElement[]
->([]);
-ExcalidrawElementsContext.displayName = "ExcalidrawElementsContext";
-
-const ExcalidrawAppStateContext = React.createContext<AppState>({
-  ...getDefaultAppState(),
-  width: 0,
-  height: 0,
-  offsetLeft: 0,
-  offsetTop: 0,
-});
-ExcalidrawAppStateContext.displayName = "ExcalidrawAppStateContext";
-
-const ExcalidrawSetAppStateContext = React.createContext<
-  React.Component<any, AppState>["setState"]
->(() => {
-  console.warn("Uninitialized ExcalidrawSetAppStateContext context!");
-});
-ExcalidrawSetAppStateContext.displayName = "ExcalidrawSetAppStateContext";
-
-const ExcalidrawActionManagerContext = React.createContext<ActionManager>(
-  null!,
-);
-ExcalidrawActionManagerContext.displayName = "ExcalidrawActionManagerContext";
-
-export const ExcalidrawAPIContext =
-  React.createContext<ExcalidrawImperativeAPI | null>(null);
-ExcalidrawAPIContext.displayName = "ExcalidrawAPIContext";
-
-export const ExcalidrawAPISetContext = React.createContext<
-  ((api: ExcalidrawImperativeAPI | null) => void) | null
->(null);
-ExcalidrawAPISetContext.displayName = "ExcalidrawAPISetContext";
-
-export const useApp = () => useContext(AppContext);
-export const useAppProps = () => useContext(AppPropsContext);
-export const useEditorInterface = () =>
-  useContext<EditorInterface>(EditorInterfaceContext);
-export const useStylesPanelMode = () =>
-  deriveStylesPanelMode(useEditorInterface());
-export const useExcalidrawContainer = () =>
-  useContext(ExcalidrawContainerContext);
-export const useExcalidrawElements = () =>
-  useContext(ExcalidrawElementsContext);
-export const useExcalidrawAppState = () =>
-  useContext(ExcalidrawAppStateContext);
-export const useExcalidrawSetAppState = () =>
-  useContext(ExcalidrawSetAppStateContext);
-export const useExcalidrawActionManager = () =>
-  useContext(ExcalidrawActionManagerContext);
-/**
- * Requires wrapping your component in <ExcalidrawAPIContext.Provider>
- */
-export const useExcalidrawAPI = () => useContext(ExcalidrawAPIContext);
 
 let didTapTwice: boolean = false;
 let tappedTwiceTimer = 0;
@@ -662,7 +601,7 @@ class App extends React.Component<AppProps, AppState> {
   }
 
   public scene: Scene;
-  public fonts: Fonts;
+  public fonts: AppFonts;
   public renderer: Renderer;
   public visibleElements: readonly NonDeletedExcalidrawElement[];
   /** whether the last render had any renderable elements (excludes e.g. the
@@ -884,7 +823,7 @@ class App extends React.Component<AppProps, AppState> {
 
   constructor(props: AppProps) {
     super(props);
-    const defaultAppState = getDefaultAppState();
+    const defaultAppState = getDefaultAppState(this.ownerWindow);
     const {
       viewModeEnabled = false,
       zenModeEnabled = false,
@@ -955,7 +894,12 @@ class App extends React.Component<AppProps, AppState> {
       id: this.id,
     };
 
-    this.fonts = new Fonts(this.scene, this.ownerDocument);
+    this.fonts = new AppFonts(this, {
+      // font reflows must not get absorbed into the next user action's undo
+      // delta (same pattern as the image-cache error path)
+      onBeforeSceneMutation: () =>
+        this.store.scheduleAction(CaptureUpdateAction.NEVER),
+    });
     this.history = new History(this.store);
 
     this.actionManager.registerAll(actions);
@@ -2904,6 +2848,7 @@ class App extends React.Component<AppProps, AppState> {
                               pendingFlowchartNodes:
                                 this.flowchart.pendingNodes,
                               theme: this.state.theme,
+                              isFontBlocked: this.fonts.isFontBlocked,
                               ...this.getRenderOverrideConfig(),
                             }}
                           />
@@ -3045,6 +2990,7 @@ class App extends React.Component<AppProps, AppState> {
       {
         name: this.getName(),
         exportingFrame: opts.exportingFrame,
+        fontResolvers: this.fonts.instance.fontResolvers,
         renderEnvironment: this.renderEnvironment,
       },
     )
@@ -3394,6 +3340,12 @@ class App extends React.Component<AppProps, AppState> {
       didUpdate = true;
     }
 
+    if (actionResult.loadFonts) {
+      this.fonts.refreshSceneFonts(
+        actionResult.appState?.currentItemFontFamily,
+      );
+    }
+
     if (actionResult.files) {
       this.addMissingFiles(actionResult.files, actionResult.replaceFiles);
       this.addNewImagesToImageCache();
@@ -3488,7 +3440,7 @@ class App extends React.Component<AppProps, AppState> {
     return this.isInteractionEnabled() && !this.state.viewModeEnabled;
   }
 
-  private isNativeExcalidrawZHost() {
+  public isNativeExcalidrawZHost() {
     return (
       this.ownerWindow.__excalidrawZNativeSceneStorage === true ||
       !!(this.ownerWindow as any).webkit?.messageHandlers?.excalidrawZ
@@ -3826,7 +3778,7 @@ class App extends React.Component<AppProps, AppState> {
       this.elementRenderOffsets = new Map();
       this.scene.replaceAllElements([]);
       this.setState((state) => ({
-        ...getDefaultAppState(),
+        ...getDefaultAppState(this.ownerWindow),
         isLoading: opts?.resetLoadingState ? false : state.isLoading,
         theme: this.state.theme,
       }));
@@ -3893,6 +3845,11 @@ class App extends React.Component<AppProps, AppState> {
       deleteInvisibleElements: true,
     });
     let restoredAppState = restoreAppState(initialData?.appState, null);
+    if (initialData?.appState?.exportScale == null) {
+      // the default follows the editor's window (e.g. a pop-out on another
+      // display), which `restoreAppState` doesn't know about
+      restoredAppState.exportScale = getDefaultExportScale(this.ownerWindow);
+    }
     const activeTool = restoredAppState.activeTool;
 
     if (!restoredAppState.preferredSelectionTool.initialized) {
@@ -3973,16 +3930,8 @@ class App extends React.Component<AppProps, AppState> {
     // can be loaded fresh
     this.clearImageShapeCache();
 
-    // manually loading the font faces seems faster even in browsers that do
-    // fire the loadingdone event. Prewarming the default font family, so that
-    // the first text element is not rendered with a fallback font.
-    // NOTE: reading from `restoredAppState` instead of `this.state`, as the
-    // `syncActionResult` above sets the state asynchronously
-    this.fonts
-      .loadSceneFonts(restoredAppState.currentItemFontFamily)
-      .then((fontFaces) => {
-        this.fonts.onLoaded(fontFaces);
-      });
+    // manually loading the font faces seems faster even in browsers that do fire the loadingdone event
+    this.fonts.refreshSceneFonts(restoredAppState.currentItemFontFamily);
 
     if (isElementLink(this.ownerWindow.location.href)) {
       this.viewport.setViewport({
@@ -4074,11 +4023,23 @@ class App extends React.Component<AppProps, AppState> {
 
   public async componentDidMount() {
     this.unmounted = false;
+    this.fonts.onMount();
     this.api = this.createExcalidrawAPI();
     this.host.sync();
 
     this.excalidrawContainerValue.container =
       this.excalidrawContainerRef.current;
+
+    // The constructor couldn't measure the container (it wasn't mounted
+    // yet), so the first render used the default editor interface (desktop,
+    // full UI). Correct it before the first paint — otherwise e.g. a
+    // tablet-sized editor paints the full toolbar, and switches to the
+    // compact one on some later render. (Skipped where the container has no
+    // layout, e.g. when hidden, or in jsdom.)
+    if (this.excalidrawContainerRef.current?.offsetWidth) {
+      this.refreshEditorInterface();
+      this.setState({});
+    }
 
     if (isTestEnv() || isDevEnv()) {
       const setState = this.setState.bind(this);
@@ -4109,7 +4070,7 @@ class App extends React.Component<AppProps, AppState> {
         },
         fonts: {
           configurable: true,
-          value: this.fonts,
+          get: () => this.fonts.instance,
         },
       });
     }
@@ -4210,7 +4171,7 @@ class App extends React.Component<AppProps, AppState> {
     this.renderer.destroy(this.canvas);
     this.scene.destroy();
     this.scene = new Scene();
-    this.fonts = new Fonts(this.scene, this.ownerDocument);
+    this.fonts.destroy();
     this.renderer = new Renderer(this.scene);
     this.files = {};
     this.imageCache.clear();
@@ -4301,14 +4262,10 @@ class App extends React.Component<AppProps, AppState> {
           passive: false,
         },
       ), // #3553
-      // rerender text elements on font load to fix #637 && #1553
       addEventListener(
         this.ownerDocument.fonts,
         "loadingdone",
-        (event) => {
-          const fontFaces = (event as FontFaceSetLoadEvent).fontfaces;
-          this.fonts.onLoaded(fontFaces);
-        },
+        this.fonts.onDocumentFontsLoaded,
         { passive: false },
       ),
       addEventListener(
@@ -4578,6 +4535,8 @@ class App extends React.Component<AppProps, AppState> {
       return;
     }
 
+    this.fonts.onPropsUpdated(prevProps);
+
     // must be updated *before* state change listeners are triggered below
     if (!this._initialized && !this.state.isLoading) {
       this._initialized = true;
@@ -4773,6 +4732,8 @@ class App extends React.Component<AppProps, AppState> {
 
     this.store.commit(elementsMap, this.state);
 
+    this.fonts.onStateUpdated(prevState);
+
     // Do not notify consumers if we're still loading the scene. Among other
     // potential issues, this fixes a case where the tab isn't focused during
     // init, which would trigger onChange with empty elements, which would then
@@ -4932,29 +4893,7 @@ class App extends React.Component<AppProps, AppState> {
 
     this.scene.replaceAllElements(nextElements);
 
-    duplicatedElements.forEach((newElement) => {
-      if (isTextElement(newElement) && isBoundToContainer(newElement)) {
-        const container = getContainerElement(
-          newElement,
-          this.scene.getElementsMapIncludingDeleted(),
-        );
-        redrawTextBoundingBox(
-          newElement,
-          container,
-          this.scene,
-          this.renderEnvironment,
-        );
-      }
-    });
-
-    // paste event may not fire FontFace loadingdone event in Safari, hence loading font faces manually
-    if (isSafari) {
-      Fonts.loadElementsFonts(duplicatedElements, this.ownerDocument).then(
-        (fontFaces) => {
-          this.fonts.onLoaded(fontFaces);
-        },
-      );
-    }
+    this.fonts.onElementsInserted(duplicatedElements);
 
     if (opts.files) {
       this.addMissingFiles(opts.files);
@@ -5246,6 +5185,9 @@ class App extends React.Component<AppProps, AppState> {
     return { addedFiles };
   };
 
+  /**
+   * Update the scene with new elements, appState or collaborators.
+   */
   public updateScene = withBatchedUpdates(
     <K extends keyof AppState>(sceneData: {
       elements?: SceneData["elements"];
@@ -5289,6 +5231,11 @@ class App extends React.Component<AppProps, AppState> {
       if (elements) {
         this.scene.replaceAllElements(elements);
       }
+
+      this.fonts.onSceneUpdated(
+        elements,
+        appState as Pick<AppState, "currentItemFontFamily"> | null,
+      );
 
       if (collaborators) {
         this.laserTrails.updateCollabTrails(collaborators);
@@ -9045,8 +8992,18 @@ class App extends React.Component<AppProps, AppState> {
         );
       }
 
-      // An elbow arrow's start bound inside (Alt held) has no midpoints to
-      // snap to
+      const elbowDragEnclosingIds = isElbowArrow(element)
+        ? getElbowDragEnclosingIds(
+            pointFrom<GlobalPoint>(gridX, gridY),
+            element.startBinding,
+            this.scene.getNonDeletedElements(),
+            elementsMap,
+            this.state.zoom,
+          )
+        : null;
+
+      // An elbow arrow's start bound inside (Alt held, or started inside an
+      // enclosing element) has no midpoints to snap to
       const startsInside =
         isElbowArrow(element) && element.startBinding?.mode === "inside";
 
@@ -9075,6 +9032,7 @@ class App extends React.Component<AppProps, AppState> {
                   pointerDownState.origin.x,
                   pointerDownState.origin.y,
                 ),
+                elbowDragEnclosingIds,
               },
             };
           }
@@ -11513,6 +11471,8 @@ class App extends React.Component<AppProps, AppState> {
             isLoading: false,
           },
           replaceFiles: true,
+          // a dropped scene's custom fonts are resolved by no one else
+          loadFonts: true,
           captureUpdate: CaptureUpdateAction.IMMEDIATELY,
         });
         return true;
@@ -11569,6 +11529,7 @@ class App extends React.Component<AppProps, AppState> {
         ...data,
         appState: { ...data.appState, isLoading: false },
         replaceFiles: true,
+        loadFonts: true,
         captureUpdate: CaptureUpdateAction.NEVER,
       });
       onSceneApplied();

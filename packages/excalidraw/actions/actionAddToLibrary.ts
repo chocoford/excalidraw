@@ -1,8 +1,9 @@
 import { LIBRARY_DISABLED_TYPES, randomId } from "@excalidraw/common";
 import { deepCopyElement } from "@excalidraw/element";
 
-import { CaptureUpdateAction } from "@excalidraw/element";
+import { CaptureUpdateAction } from "@excalidraw/history";
 
+import { LibraryIcon } from "../components/icons";
 import { t } from "../i18n";
 
 import { register } from "./register";
@@ -13,6 +14,7 @@ const shouldUseExcalidrawZNativeLibrary = () =>
 
 export const actionAddToLibrary = register({
   name: "addToLibrary",
+  icon: LibraryIcon,
   trackEvent: { category: "element" },
   perform: (elements, appState, _, app) => {
     const selectedElements = app.scene.getSelectedElements({

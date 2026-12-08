@@ -1,9 +1,12 @@
+import { vi } from "vitest";
+
 import {
   newArrowElement,
   newElement,
   newFrameElement,
 } from "@excalidraw/element";
-import { getDefaultAppState } from "@excalidraw/excalidraw/appState";
+
+import { getDefaultAppState } from "../../packages/excalidraw/appState";
 
 import {
   createScreenAnnotationDocument,
@@ -343,9 +346,7 @@ describe("screen annotation documents", () => {
     expect(first.elements.map((element) => element.id)).not.toEqual(
       second.elements.map((element) => element.id),
     );
-    expect(Object.keys(first.files)).not.toEqual(
-      Object.keys(second.files),
-    );
+    expect(Object.keys(first.files)).not.toEqual(Object.keys(second.files));
     expect(getSceneElements).not.toHaveBeenCalled();
     expect(getFiles).not.toHaveBeenCalled();
   });
@@ -373,9 +374,7 @@ describe("screen annotation documents", () => {
       viewportRect: { x: 0, y: 0, width: 1000, height: 700 },
       selectionRect: { x: 40, y: 60, width: 600, height: 400 },
     });
-    const frame = document.elements.find(
-      (element) => element.type === "frame",
-    );
+    const frame = document.elements.find((element) => element.type === "frame");
     const screenshot = document.elements.find(
       (element) => element.type === "image",
     );

@@ -3,7 +3,7 @@
  * Uses browser native PDF rendering (0 dependencies)
  */
 
-import { getDataURL } from "@excalidraw/excalidraw/data/blob";
+import { getDataURL } from "../../packages/excalidraw/data/blob";
 
 import { sendMessage } from "./message";
 
