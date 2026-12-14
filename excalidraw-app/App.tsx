@@ -1567,7 +1567,10 @@ const ExcalidrawWrapper = () => {
           />
         )}
         {excalidrawAPI && !isCollabDisabled && (
-          <Collab excalidrawAPI={excalidrawAPI} />
+          <Collab
+            excalidrawAPI={excalidrawAPI}
+            containerRef={appContainerRef}
+          />
         )}
 
         <ShareDialog

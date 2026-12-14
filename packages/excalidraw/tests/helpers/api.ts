@@ -40,6 +40,7 @@ import type {
   ExcalidrawGenericElement,
   ExcalidrawTextElement,
   ExcalidrawLinearElement,
+  ExcalidrawEllipseElement,
   ExcalidrawFreeDrawElement,
   ExcalidrawImageElement,
   FileId,
@@ -223,6 +224,7 @@ export class API {
       : never;
     points?: T extends "arrow" | "line" | "freedraw" ? readonly LocalPoint[] : never;
     polygon?: T extends "line" ? boolean : never;
+    arc?: T extends "ellipse" ? ExcalidrawEllipseElement["arc"] : never;
     strokeOptions?: T extends "freedraw"
       ? ExcalidrawFreeDrawElement["strokeOptions"]
       : never;
@@ -324,6 +326,7 @@ export class API {
       case "ellipse":
         element = newElement({
           type: type as "rectangle" | "diamond" | "ellipse",
+          arc: rest.arc,
           ...base,
         });
         break;
