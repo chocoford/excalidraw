@@ -44,6 +44,12 @@ const summarizeMessageForLog = ({ event, data }) => {
   };
 };
 
+const getNativeMessageHandler = (ownerWindow) =>
+  ownerWindow?.webkit?.messageHandlers?.excalidrawZ;
+
+export const hasNativeMessageHandler = (ownerWindow) =>
+  typeof getNativeMessageHandler(ownerWindow)?.postMessage === "function";
+
 /**
  * @param {{ event: string, data?: any }} message
  * @param {Window} [ownerWindow]
@@ -52,7 +58,7 @@ export const sendMessage = (
   { event, data },
   ownerWindow = typeof window !== "undefined" ? window : undefined,
 ) => {
-  const messageHandler = ownerWindow?.webkit?.messageHandlers?.excalidrawZ;
+  const messageHandler = getNativeMessageHandler(ownerWindow);
 
   if (!messageHandler) {
     return false;

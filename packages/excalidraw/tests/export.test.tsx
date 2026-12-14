@@ -23,6 +23,7 @@ import {
   getExportSize,
 } from "../scene/export";
 import { decodeSvgBase64Payload } from "../data/encode";
+import { getNormalizedZoom } from "../scene/normalize";
 
 import { API } from "./helpers/api";
 import { fireEvent, render, screen, waitFor } from "./test-utils";
@@ -165,6 +166,26 @@ describe("export", () => {
     const svgText = svg.outerHTML;
 
     expect(svgText).toMatchSnapshot(`svg-embdedded scene export output`);
+  });
+
+  it("keeps the saved camera in the embedded SVG scene for Native restore", async () => {
+    const camera = {
+      scrollX: -140,
+      scrollY: 72,
+      zoom: { value: getNormalizedZoom(1.5) },
+    };
+    const svg = await exportScene({
+      type: "svg",
+      data: {
+        elements: testElements,
+        appState: { ...getDefaultAppState(), ...camera },
+        files: {},
+      },
+      config: { embedScene: true },
+    });
+
+    const decoded = JSON.parse(decodeSvgBase64Payload({ svg: svg.outerHTML }));
+    expect(decoded.appState).toMatchObject(camera);
   });
 
   it("import embedded png (legacy v1)", async () => {

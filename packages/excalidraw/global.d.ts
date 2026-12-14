@@ -103,6 +103,13 @@ interface Window {
     }) => void;
     stopLocalViewerSession: (sessionId: string) => void;
     sendMessage: (payload: { event: string; data?: any }) => void;
+    updateCollaborators: (
+      collaborators: Array<
+        import("./types").Collaborator & {
+          socketId: import("./types").SocketId;
+        }
+      >,
+    ) => void;
     handleExcalidrawFileDrop?: (
       file: File,
       drop?: ExcalidrawZNativeFileDrop,
