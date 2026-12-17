@@ -357,29 +357,30 @@ Uses browser native PDF rendering with **zero external dependencies**.
 
 ### Current File Save Stream
 
-- Add `window.excalidrawZHelper.requestCurrentFileSaveStream(options)` in `excalidraw-app/excalidrawZ/load+save.js` line 455-553 and expose it from `excalidraw-app/excalidrawZ/index.js` line 16-26 and line 588-596.
+- `window.excalidrawZHelper.requestCurrentFileSaveStream(options)` lives in `excalidraw-app/excalidrawZ/saveStream.js` line 370 and is exposed with `cancelCurrentFileSaveStream(streamId)` from `excalidraw-app/excalidrawZ/index.js` line 623. Both are declared in `packages/excalidraw/global.d.ts` line 126.
 - The API returns `{ supported: true }` immediately, then sends ordered native messages through `sendMessage`:
   - `currentFileSaveStreamStarted` with `streamId`, `revision`, `elementCount`, `fileCount`, and `totalBytes`.
   - `currentFileSaveStreamChunk` with `streamId`, sequential `index`, and base64-encoded bytes.
   - `currentFileSaveStreamFinished` with the same summary fields plus `sha256`, or `currentFileSaveStreamFailed` with `message`.
 - Chunk bytes concatenate into a UTF-8 JSON document with shape `{ elements, appState, files }`; `revision`, byte count, and hash are stream metadata only.
-- Clamp `chunkSize` to 1 KB...1 MB with a 64 KB default in `excalidraw-app/excalidrawZ/load+save.js` line 7-58, and yield between chunks so WebKit receives smaller ordered messages instead of one large snapshot object.
-- Summarize chunk logging in `excalidraw-app/excalidrawZ/message.js` line 24-34 so base64 payloads are not printed to the console.
+- Manual saves keep the original one-shot serialization and 1 KB...1 MB chunk range (64 KB default). Scheduled autosaves opt in with `deferWhileDrawing: true`; `excalidraw-app/excalidrawZ/saveStream.js` line 207 serializes and encodes in short tasks with a 5 ms time budget and at most 64 KB per message. SHA-256 still covers the concatenated bytes.
+- Autosaves are interrupted by a new canvas pointer, a scene update (private bridge in `packages/excalidraw/components/App.tsx` line 878), or a file load (`excalidraw-app/excalidrawZ/load+save.js` line 185). `cancelCurrentFileSaveStream(streamId)` explicitly cancels an active autosave and returns `{ cancelled: boolean }`; it does not cancel manual saves. Deferred streams send `currentFileSaveStreamFailed` with `{ streamId, code: "autosaveDeferred", message }` exactly once, potentially before `Started`. The host must discard any partial bytes, keep the pending revision dirty, and retry on its autosave schedule instead of requesting a direct snapshot.
+- `excalidraw-app/excalidrawZ/saveStream.test.js` covers interruption before and after chunks, encoding and SHA-256, file loads, and the manual path.
 
 ### Referenced File Snapshots
 
 - Resolve snapshot files through `excalidraw-app/excalidrawZ/referencedFiles.js`: collect only `fileId` values referenced by the current elements, prefer files from the live `api.getFiles()` dictionary, and query IndexedDB only for missing references.
-- Use the same resolver in both `getCurrentFileSnapshot()` and `requestCurrentFileSaveStream({ includeFiles: true })` in `excalidraw-app/excalidrawZ/load+save.js`. This preserves files added through `api.addFiles()` before IndexedDB catches up while excluding stale, unreferenced files.
+- Use the same resolver in `getCurrentFileSnapshot()` in `excalidraw-app/excalidrawZ/load+save.js` line 439 and in `requestCurrentFileSaveStream({ includeFiles: true })` in `excalidraw-app/excalidrawZ/saveStream.js`. This preserves files added through `api.addFiles()` before IndexedDB catches up while excluding stale, unreferenced files.
 - Cover live-only files, IndexedDB fallback, and unreferenced-file filtering in `excalidraw-app/excalidrawZ/load+save.snapshot.test.js`.
 
 ### File Load Completion
 
-- Load Native files directly through `window.excalidrawZHelper.loadFileBuffer(buffer, fileId, requestId)` in `excalidraw-app/excalidrawZ/load+save.js` line 334. Success still returns `{ requestId, fileId, elementCount, durationMs }` and means the scene was applied, not that it has been painted. Parsing, referenced-file lookup, normalization, restore, supersession, and timeout failures reject the Promise.
-- The request registry in `excalidraw-app/excalidrawZ/load+save.js` line 85 supersedes older loads before they can apply a scene. The 30-second timeout remains a real failure and reports the stalled stage. Native loading does not use synthetic drop events or `excalidrawz:fileLoadDone`.
-- The private `_api._excalidrawZ.applyFileScene()` bridge in `packages/excalidraw/components/App.tsx` line 11553 commits the scene, files, and undo baseline synchronously. The helper updates `currentFileId` in the same commit before observers run (`excalidraw-app/excalidrawZ/load+save.js` line 305). No delayed history reset runs after the commit.
+- Load Native files directly through `window.excalidrawZHelper.loadFileBuffer(buffer, fileId, requestId)` in `excalidraw-app/excalidrawZ/load+save.js` line 298. Success still returns `{ requestId, fileId, elementCount, durationMs }` and means the scene was applied, not that it has been painted. Parsing, referenced-file lookup, normalization, restore, supersession, and timeout failures reject the Promise.
+- The request registry in `excalidraw-app/excalidrawZ/load+save.js` line 48 supersedes older loads before they can apply a scene. The 30-second timeout remains a real failure and reports the stalled stage. Native loading does not use synthetic drop events or `excalidrawz:fileLoadDone`.
+- The private `_api._excalidrawZ.applyFileScene()` bridge in `packages/excalidraw/components/App.tsx` line 11555 commits the scene, files, and undo baseline synchronously. The helper updates `currentFileId` in the same commit before observers run (`excalidraw-app/excalidrawZ/load+save.js` line 269). No delayed history reset runs after the commit.
 - Image decoding starts on apply but does not block `loadFileBuffer()`. For presentation readiness, use the separate abortable `_api._excalidrawZ.waitForSceneReady()` (`excalidraw-app/excalidrawZ/sceneReady.ts` line 40), which still waits for resources and paint. A hidden WebView can finish loading without producing a frame.
 - Regression coverage checks load completion with RAF suspended and first-edit undo (`packages/excalidraw/tests/excalidrawZFileLoad.test.tsx` line 26), plus load identity, supersession, and staged timeout (`excalidraw-app/excalidrawZ/load+save.snapshot.test.js`).
-- The Native `loadFileBuffer()` signature is declared in `packages/excalidraw/global.d.ts` line 126. The private `_excalidrawZ` bridge is intentionally excluded from the public `ExcalidrawImperativeAPI` type.
+- The Native `loadFileBuffer()` signature is declared in `packages/excalidraw/global.d.ts` line 133. The private `_excalidrawZ` bridge is intentionally excluded from the public `ExcalidrawImperativeAPI` type.
 
 ### ExcalidrawZ File AppState
 

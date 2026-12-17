@@ -123,6 +123,13 @@ interface Window {
     cancelNativeFileDrop?: (dropId: string) => { cancelled: boolean };
     setFreehandAutoCloseEnabled: (enabled: boolean) => void;
     currentFileId?: string;
+    requestCurrentFileSaveStream: (options: {
+      streamId: string;
+      chunkSize?: number;
+      includeFiles?: boolean;
+      deferWhileDrawing?: boolean;
+    }) => { supported: true };
+    cancelCurrentFileSaveStream: (streamId: string) => { cancelled: boolean };
     loadFileBuffer: (
       buffer: number[] | ArrayBuffer | Uint8Array,
       fileId: string,

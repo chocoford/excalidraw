@@ -25,6 +25,7 @@ import {
   saveFile,
   getCurrentFileSnapshot,
   requestCurrentFileSaveStream,
+  cancelCurrentFileSaveStream,
   loadLibraryItem,
   onLoadLibrary,
   handleExcalidrawFileDrop,
@@ -620,6 +621,7 @@ window.excalidrawZHelper = {
   saveFile,
   getCurrentFileSnapshot,
   requestCurrentFileSaveStream,
+  cancelCurrentFileSaveStream,
 
   loadImageBuffer,
   loadImage,

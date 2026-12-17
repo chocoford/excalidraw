@@ -491,6 +491,7 @@ import type { Action, ActionResult } from "../actions/types";
 
 type ExcalidrawZImperativeAPI = ExcalidrawImperativeAPI & {
   _excalidrawZ: {
+    onSceneUpdate: Scene["onUpdate"];
     waitForSceneReady: (signal: AbortSignal) => Promise<void>;
     applyFileScene: (
       data: Awaited<ReturnType<typeof loadFromBlob>>,
@@ -874,6 +875,7 @@ class App extends React.Component<AppProps, AppState> {
       // [ExcalidrawZ] Private Native scene-loading and rendering bridge.
       // Kept out of the public ExcalidrawImperativeAPI surface.
       _excalidrawZ: {
+        onSceneUpdate: (listener) => this.scene.onUpdate(listener),
         applyFileScene: this.applyExcalidrawZFileScene,
         waitForSceneReady: (signal) =>
           waitForExcalidrawZSceneReady(this, signal),

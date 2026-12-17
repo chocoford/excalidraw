@@ -9,13 +9,16 @@ import { sendMessage } from "./message";
 import { getRelativeFiles } from "./indexdb+";
 import { getReferencedFiles } from "./referencedFiles";
 import { cancelNativePasteRequests } from "./nativePaste";
+import { deferAutosavesForFileLoad } from "./saveStream";
+
+export {
+  requestCurrentFileSaveStream,
+  cancelCurrentFileSaveStream,
+} from "./saveStream";
 
 const getAPI = () => window.excalidrawZHelper?._api;
 
 const DEFAULT_LOAD_TIMEOUT_MS = 30000;
-const DEFAULT_SAVE_STREAM_CHUNK_SIZE = 65536;
-const MIN_SAVE_STREAM_CHUNK_SIZE = 1024;
-const MAX_SAVE_STREAM_CHUNK_SIZE = 1024 * 1024;
 
 const getLoadContentSummary = (content) => ({
   elementCount: content?.elements?.length ?? 0,
@@ -25,46 +28,6 @@ const getLoadContentSummary = (content) => ({
       ? Object.keys(content.appState).length
       : 0,
 });
-
-const normalizeChunkSize = (chunkSize) => {
-  const value = Number(chunkSize);
-  if (!Number.isFinite(value) || value <= 0) {
-    return DEFAULT_SAVE_STREAM_CHUNK_SIZE;
-  }
-
-  return Math.min(
-    MAX_SAVE_STREAM_CHUNK_SIZE,
-    Math.max(MIN_SAVE_STREAM_CHUNK_SIZE, Math.floor(value)),
-  );
-};
-
-const bytesToBase64 = (bytes) => {
-  let binary = "";
-  const step = 0x8000;
-  for (let i = 0; i < bytes.length; i += step) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + step));
-  }
-  return window.btoa(binary);
-};
-
-const bytesToHex = (bytes) =>
-  Array.from(bytes)
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
-
-const sha256Hex = async (bytes) => {
-  if (!window.crypto?.subtle?.digest) {
-    throw new Error("SHA-256 is not available in this WebView");
-  }
-
-  const digest = await window.crypto.subtle.digest("SHA-256", bytes);
-  return bytesToHex(new Uint8Array(digest));
-};
-
-const yieldToMainThread = () =>
-  new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
 
 const createLoadRequestId = () =>
   `excalidrawz-load-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -219,6 +182,7 @@ const loadSerializedFile = async ({
 }) => {
   const startedAt = Date.now();
   const request = registerFileLoadRequest({ requestId, fileId, startedAt });
+  deferAutosavesForFileLoad();
   cancelNativePasteRequests();
   const helper = window.excalidrawZHelper;
   const endStateChangeSuppression = helper?._beginStateChangeSuppression?.();
@@ -486,102 +450,6 @@ export const getCurrentFileSnapshot = async () => {
     appState,
     files,
   };
-};
-
-const streamCurrentFileSave = async ({ streamId, chunkSize, includeFiles }) => {
-  try {
-    if (!streamId) {
-      throw new Error("streamId is required");
-    }
-
-    const api = getAPI();
-    if (!api) {
-      throw new Error("requestCurrentFileSaveStream: excalidrawAPI not ready");
-    }
-
-    const elements = api.getSceneElementsIncludingDeleted();
-    const appState = api.getAppState();
-    const files = includeFiles ? await getReferencedFiles(api, elements) : {};
-    const revision = window.excalidrawZHelper?.lastStateChangeRevision ?? null;
-    const elementCount = elements.length;
-    const fileCount = Object.keys(files).length;
-    const json = JSON.stringify({ elements, appState, files });
-    const bytes = new TextEncoder().encode(json);
-    const totalBytes = bytes.byteLength;
-    const hashPromise = sha256Hex(bytes).then(
-      (sha256) => ({ sha256 }),
-      (error) => ({ error }),
-    );
-
-    sendMessage({
-      event: "currentFileSaveStreamStarted",
-      data: {
-        streamId,
-        revision,
-        elementCount,
-        fileCount,
-        totalBytes,
-      },
-    });
-
-    for (let offset = 0, index = 0; offset < totalBytes; index += 1) {
-      const end = Math.min(offset + chunkSize, totalBytes);
-      const base64 = bytesToBase64(bytes.subarray(offset, end));
-      sendMessage({
-        event: "currentFileSaveStreamChunk",
-        data: {
-          streamId,
-          index,
-          base64,
-        },
-      });
-      offset = end;
-      await yieldToMainThread();
-    }
-
-    const hashResult = await hashPromise;
-    if (hashResult.error) {
-      throw hashResult.error;
-    }
-
-    sendMessage({
-      event: "currentFileSaveStreamFinished",
-      data: {
-        streamId,
-        revision,
-        elementCount,
-        fileCount,
-        totalBytes,
-        sha256: hashResult.sha256,
-      },
-    });
-  } catch (error) {
-    sendMessage({
-      event: "currentFileSaveStreamFailed",
-      data: {
-        streamId,
-        message: error?.message || String(error),
-      },
-    });
-  }
-};
-
-/**
- * Streams the current document JSON bytes through native messages.
- *
- * The decoded chunk bytes concatenate to a UTF-8 JSON document with shape:
- * `{ elements, appState, files }`.
- *
- * @param {{ streamId: string, chunkSize?: number, includeFiles?: boolean }} options
- * @returns {{ supported: true }}
- */
-export const requestCurrentFileSaveStream = (options = {}) => {
-  const streamId = options?.streamId;
-  const chunkSize = normalizeChunkSize(options?.chunkSize);
-  const includeFiles = options?.includeFiles !== false;
-
-  void streamCurrentFileSave({ streamId, chunkSize, includeFiles });
-  return { supported: true };
 };
 
 /**
