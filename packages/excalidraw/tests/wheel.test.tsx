@@ -4,6 +4,7 @@ import { vi } from "vitest";
 
 import {
   CLASSES,
+  EVENT,
   MIN_ZOOM,
   viewportCoordsToSceneCoords,
 } from "@excalidraw/common";
@@ -127,6 +128,30 @@ describe("wheel navigation", () => {
     expect(getViewport()).toEqual(start);
     // in particular no bitmap-cache flip, which would redraw the scene
     expect(h.state.shouldCacheIgnoreZoom).toBe(false);
+  });
+
+  it("reuses zoom-scaled bitmaps during a Safari trackpad pinch", async () => {
+    const gesture = (type: string, scale: number) =>
+      fireEvent(
+        GlobalTestState.interactiveCanvas,
+        Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+          scale,
+        }),
+      );
+
+    gesture(EVENT.GESTURE_START, 1);
+    gesture(EVENT.GESTURE_CHANGE, 1);
+    expect(h.state.shouldCacheIgnoreZoom).toBe(false);
+
+    gesture(EVENT.GESTURE_CHANGE, 0.8);
+    expect(h.state.zoom.value).toBe(0.8);
+    expect(h.state.shouldCacheIgnoreZoom).toBe(true);
+    gesture(EVENT.GESTURE_CHANGE, 0.75);
+    expect(h.state.zoom.value).toBe(0.75);
+    expect(h.state.shouldCacheIgnoreZoom).toBe(true);
+
+    gesture(EVENT.GESTURE_END, 0.75);
+    await waitFor(() => expect(h.state.shouldCacheIgnoreZoom).toBe(false));
   });
 
   describe("wheel button held down", () => {

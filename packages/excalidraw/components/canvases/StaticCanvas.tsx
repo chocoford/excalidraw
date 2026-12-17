@@ -9,6 +9,7 @@ import type {
 
 import { isRenderThrottlingEnabled } from "../../reactUtils";
 import { renderStaticScene } from "../../renderer/staticScene";
+import { cancelOverview } from "../../../../excalidraw-app/excalidrawZ/overviewCanvasCache";
 
 import type {
   RenderableElementsMap,
@@ -33,6 +34,8 @@ type StaticCanvasProps = {
 const StaticCanvas = (props: StaticCanvasProps) => {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const isComponentMounted = useRef(false);
+
+  useEffect(() => () => cancelOverview(props.canvas), [props.canvas]);
 
   useEffect(() => {
     props.canvas.style.width = `${props.appState.width}px`;
@@ -59,6 +62,7 @@ const StaticCanvas = (props: StaticCanvasProps) => {
     renderStaticScene(
       {
         canvas,
+        canvasNonce: props.canvasNonce,
         rc: props.rc,
         scale: props.scale,
         elementsMap: props.elementsMap,

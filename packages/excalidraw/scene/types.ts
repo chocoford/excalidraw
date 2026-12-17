@@ -54,6 +54,11 @@ export type StaticCanvasRenderConfig = {
   /** when exporting the behavior is slightly different (e.g. we can't use
    CSS filters), and we disable render optimizations for best output */
   isExporting: boolean;
+  /** Private raster settings for the native scene overview. */
+  overview?: {
+    scratchCanvas: HTMLCanvasElement;
+    frameStyleZoom: number;
+  };
   embedsValidationStatus: EmbedsValidationStatus;
   elementsPendingErasure: ElementsPendingErasure;
   pendingFlowchartNodes: PendingExcalidrawElements | null;
@@ -107,6 +112,7 @@ export type RenderInteractiveSceneCallback = {
 
 export type StaticSceneRenderConfig = {
   canvas: HTMLCanvasElement;
+  canvasNonce?: string;
   rc: RoughCanvas;
   elementsMap: RenderableElementsMap;
   allElementsMap: NonDeletedSceneElementsMap;

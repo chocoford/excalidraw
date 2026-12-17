@@ -48,6 +48,8 @@ import {
   getLinkHandleFromCoords,
 } from "../components/hyperlink/helpers";
 
+import { tryRenderOverview } from "../../../excalidraw-app/excalidrawZ/overviewCanvasCache";
+
 import {
   bootstrapCanvas,
   getNormalizedCanvasDimensions,
@@ -201,7 +203,8 @@ export const frameClip = (
       0,
       frame.width,
       frame.height,
-      FRAME_STYLE.radius / appState.zoom.value,
+      FRAME_STYLE.radius /
+        (renderConfig.overview?.frameStyleZoom ?? appState.zoom.value),
     );
   } else {
     context.rect(0, 0, frame.width, frame.height);
@@ -334,16 +337,19 @@ const renderLinkIcon = (
     context.restore();
   }
 };
-const _renderStaticScene = ({
-  canvas,
-  rc,
-  elementsMap,
-  allElementsMap,
-  visibleElements,
-  scale,
-  appState: unsnappedAppState,
-  renderConfig,
-}: StaticSceneRenderConfig) => {
+function* drawStaticScene(
+  {
+    canvas,
+    rc,
+    elementsMap,
+    allElementsMap,
+    visibleElements,
+    scale,
+    appState: unsnappedAppState,
+    renderConfig,
+  }: StaticSceneRenderConfig,
+  buildingOverview = false,
+): Generator<void, void, unknown> {
   if (canvas === null) {
     return;
   }
@@ -366,14 +372,16 @@ const _renderStaticScene = ({
     normalizedHeight,
     theme: appState.theme,
     isExporting,
-    viewBackgroundColor: appState.viewBackgroundColor,
+    viewBackgroundColor: buildingOverview
+      ? "transparent"
+      : appState.viewBackgroundColor,
   });
 
   // Apply zoom
   context.scale(appState.zoom.value, appState.zoom.value);
 
   // Grid
-  if (renderGrid) {
+  if (renderGrid && !buildingOverview) {
     strokeGrid(
       context,
       appState.gridSize,
@@ -468,49 +476,106 @@ const _renderStaticScene = ({
     }
   };
 
-  // Paint visible elements
-  visibleElements
-    .filter((el) => !isIframeLikeElement(el))
-    .forEach((element) => {
-      try {
-        if (
-          isTextElement(element) &&
-          element.containerId &&
-          elementsMap.has(element.containerId)
-        ) {
-          // will be rendered with the container
-          return;
-        }
+  const paintElement = (element: NonDeletedExcalidrawElement) => {
+    try {
+      if (
+        isTextElement(element) &&
+        element.containerId &&
+        elementsMap.has(element.containerId)
+      ) {
+        // will be rendered with the container
+        return;
+      }
 
-        const boundTextElement = getBoundTextElement(element, elementsMap);
+      const boundTextElement = getBoundTextElement(element, elementsMap);
 
-        const renderState = getRenderState(element);
-        withSavedContext(context, () => {
-          clipElementToFrame(element, renderState);
+      const renderState = getRenderState(element);
+      withSavedContext(context, () => {
+        clipElementToFrame(element, renderState);
+        renderElement(
+          element,
+          elementsMap,
+          allElementsMap,
+          rc,
+          context,
+          renderConfig,
+          appState,
+          renderState,
+        );
+
+        if (boundTextElement) {
           renderElement(
-            element,
+            boundTextElement,
             elementsMap,
             allElementsMap,
             rc,
             context,
             renderConfig,
             appState,
-            renderState,
           );
+        }
+      });
 
-          if (boundTextElement) {
-            renderElement(
-              boundTextElement,
-              elementsMap,
-              allElementsMap,
-              rc,
-              context,
-              renderConfig,
-              appState,
-            );
-          }
-        });
+      if (!isExporting && renderConfig.renderLinks !== false) {
+        renderLinkIcon(
+          element,
+          context,
+          appState,
+          elementsMap,
+          renderState,
+          scale,
+          getRenderEnvironment(renderConfig.renderEnvironment),
+        );
+      }
+    } catch (error: any) {
+      logElementRenderError(error, element);
+    }
+  };
 
+  const paintIframeLikeElement = (element: NonDeletedExcalidrawElement) => {
+    try {
+      const renderState = getRenderState(element);
+      withSavedContext(context, () => {
+        clipElementToFrame(element, renderState);
+        renderElement(
+          element,
+          elementsMap,
+          allElementsMap,
+          rc,
+          context,
+          renderConfig,
+          appState,
+          renderState,
+        );
+
+        if (
+          isIframeLikeElement(element) &&
+          (isExporting ||
+            (isEmbeddableElement(element) &&
+              renderConfig.embedsValidationStatus.get(element.id) !== true)) &&
+          element.width &&
+          element.height
+        ) {
+          const label = {
+            ...createPlaceholderEmbeddableLabel(
+              element,
+              renderConfig.renderEnvironment,
+            ),
+            // Synthetic visual: resolve overrides and frame opacity through
+            // its owner, without creating another animation target.
+            id: element.id,
+            frameId: element.frameId,
+          };
+          renderElement(
+            label,
+            elementsMap,
+            allElementsMap,
+            rc,
+            context,
+            renderConfig,
+            appState,
+          );
+        }
         if (!isExporting && renderConfig.renderLinks !== false) {
           renderLinkIcon(
             element,
@@ -522,75 +587,31 @@ const _renderStaticScene = ({
             getRenderEnvironment(renderConfig.renderEnvironment),
           );
         }
-      } catch (error: any) {
-        logElementRenderError(error, element);
-      }
-    });
+      });
+    } catch (error: any) {
+      logElementRenderError(error, element);
+    }
+  };
 
-  // render embeddables on top
-  visibleElements
-    .filter((el) => isIframeLikeElement(el))
-    .forEach((element) => {
-      try {
-        const renderState = getRenderState(element);
-        withSavedContext(context, () => {
-          clipElementToFrame(element, renderState);
-          renderElement(
-            element,
-            elementsMap,
-            allElementsMap,
-            rc,
-            context,
-            renderConfig,
-            appState,
-            renderState,
-          );
+  const iframeLikeElements = [];
+  for (const element of visibleElements) {
+    if (isIframeLikeElement(element)) {
+      iframeLikeElements.push(element);
+    } else {
+      paintElement(element);
+    }
+    if (buildingOverview) {
+      yield;
+    }
+  }
 
-          if (
-            isIframeLikeElement(element) &&
-            (isExporting ||
-              (isEmbeddableElement(element) &&
-                renderConfig.embedsValidationStatus.get(element.id) !==
-                  true)) &&
-            element.width &&
-            element.height
-          ) {
-            const label = {
-              ...createPlaceholderEmbeddableLabel(
-                element,
-                renderConfig.renderEnvironment,
-              ),
-              // Synthetic visual: resolve overrides and frame opacity through
-              // its owner, without creating another animation target.
-              id: element.id,
-              frameId: element.frameId,
-            };
-            renderElement(
-              label,
-              elementsMap,
-              allElementsMap,
-              rc,
-              context,
-              renderConfig,
-              appState,
-            );
-          }
-          if (!isExporting && renderConfig.renderLinks !== false) {
-            renderLinkIcon(
-              element,
-              context,
-              appState,
-              elementsMap,
-              renderState,
-              scale,
-              getRenderEnvironment(renderConfig.renderEnvironment),
-            );
-          }
-        });
-      } catch (error: any) {
-        logElementRenderError(error, element);
-      }
-    });
+  // Embeddables are drawn last on both the main canvas and the overview.
+  for (const element of iframeLikeElements) {
+    paintIframeLikeElement(element);
+    if (buildingOverview) {
+      yield;
+    }
+  }
 
   // render pending nodes for flowcharts
   renderConfig.pendingFlowchartNodes?.forEach((element) => {
@@ -608,6 +629,12 @@ const _renderStaticScene = ({
       logElementRenderError(error, element);
     }
   });
+}
+
+const _renderStaticScene = (config: StaticSceneRenderConfig) => {
+  if (!tryRenderOverview(config, drawStaticScene)) {
+    drawStaticScene(config).next();
+  }
 };
 
 type StaticSceneThrottle = ReturnType<typeof throttleRAF>;

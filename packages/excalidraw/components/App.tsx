@@ -6241,22 +6241,32 @@ class App extends React.Component<AppProps, AppState> {
 
     const initialScale = gesture.initialScale;
     if (initialScale) {
-      this.viewport.translate(
-        (state) => ({
-          ...getViewportForZoomWithScrollConstraints(
-            {
-              viewportX: this.viewport.lastPosition.x,
-              viewportY: this.viewport.lastPosition.y,
-              nextZoom: getNormalizedZoom(initialScale * event.scale),
-            },
-            state,
-          ),
-        }),
+      const nextZoom = getNormalizedZoom(initialScale * event.scale);
+      const didTranslate = this.viewport.translate(
+        (state) => {
+          if (nextZoom === state.zoom.value) {
+            return null;
+          }
+          return {
+            ...getViewportForZoomWithScrollConstraints(
+              {
+                viewportX: this.viewport.lastPosition.x,
+                viewportY: this.viewport.lastPosition.y,
+                nextZoom,
+              },
+              state,
+            ),
+            shouldCacheIgnoreZoom: true,
+          };
+        },
         {
           zoomPreConstrained: true,
           preserveScrollConstraintsSnapBack: true,
         },
       );
+      if (didTranslate) {
+        this.resetShouldCacheIgnoreZoomDebounced();
+      }
     }
   });
 

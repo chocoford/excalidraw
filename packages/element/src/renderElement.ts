@@ -228,6 +228,7 @@ const cappedElementCanvasSize = (
   zoom: Zoom,
   /** backing-store scale, see StaticCanvasRenderConfig["scale"] */
   deviceScale: number,
+  isOverview: boolean,
 ): {
   width: number;
   height: number;
@@ -239,9 +240,9 @@ const cappedElementCanvasSize = (
   // on zoom.
   //
   // ~ safari mobile canvas area limit
-  const AREA_LIMIT = 16777216;
+  const AREA_LIMIT = isOverview ? 2_097_152 : 16_777_216;
   // ~ safari width/height limit based on developer.mozilla.org.
-  const WIDTH_HEIGHT_LIMIT = 32767;
+  const WIDTH_HEIGHT_LIMIT = isOverview ? 2048 : 32767;
 
   const padding = getCanvasPadding(element);
 
@@ -287,7 +288,8 @@ const generateElementCanvas = (
   appState: StaticCanvasAppState | InteractiveCanvasAppState,
 ): ExcalidrawElementWithCanvas | null => {
   const environment = getRenderEnvironment(renderConfig.renderEnvironment);
-  const canvas = environment.createCanvas();
+  const canvas =
+    renderConfig.overview?.scratchCanvas ?? environment.createCanvas();
   const context = canvas.getContext("2d")!;
   const padding = getCanvasPadding(element);
 
@@ -296,6 +298,7 @@ const generateElementCanvas = (
     elementsMap,
     zoom,
     renderConfig.scale,
+    !!renderConfig.overview,
   );
 
   if (!width || !height) {
@@ -410,7 +413,7 @@ const drawFilteredImageOnCanvas = (
   element: ExcalidrawImageElement,
   renderConfig: StaticCanvasRenderConfig,
 ) => {
-  const devicePixelRatio = renderConfig.scale || 1;
+  const devicePixelRatio = getImageFilterScale(context, renderConfig);
   const tempCanvas = getRenderEnvironment(
     renderConfig.renderEnvironment,
   ).createCanvas();
@@ -472,8 +475,19 @@ const drawFilteredImageOnCanvas = (
     return true;
   } catch {
     return false;
+  } finally {
+    if (renderConfig.overview) {
+      tempCanvas.width = 0;
+    }
   }
 };
+
+const getImageFilterScale = (
+  context: CanvasRenderingContext2D,
+  renderConfig: StaticCanvasRenderConfig,
+) =>
+  // Overview image pixels are already downscaled and bounded in the scratch canvas.
+  renderConfig.overview ? context.getTransform().a : renderConfig.scale || 1;
 
 const drawStickyNotePath = (
   context: CanvasRenderingContext2D,
@@ -673,7 +687,7 @@ const drawElementOnCanvas = (
             cacheEntry?.mimeType === MIME_TYPES.svg;
 
           if (shouldInvertImage && isSafari) {
-            const devicePixelRatio = renderConfig.scale || 1;
+            const devicePixelRatio = getImageFilterScale(context, renderConfig);
             const tempCanvas = getRenderEnvironment(
               renderConfig.renderEnvironment,
             ).createCanvas();
@@ -722,6 +736,9 @@ const drawElementOnCanvas = (
                 element.width,
                 element.height,
               );
+            }
+            if (renderConfig.overview) {
+              tempCanvas.width = 0;
             }
           } else {
             if (shouldInvertImage) {
@@ -850,6 +867,16 @@ const generateElementWithCanvas = (
   appState: StaticCanvasAppState | InteractiveCanvasAppState,
 ) => {
   const zoom: Zoom = renderConfig ? appState.zoom : DEFAULT_ZOOM;
+  if (renderConfig.overview) {
+    // The caller blits this immediately; never retain the shared bitmap per element.
+    return generateElementCanvas(
+      element,
+      elementsMap,
+      zoom,
+      renderConfig,
+      appState,
+    );
+  }
   const renderEnvironment = getRenderEnvironment(
     renderConfig.renderEnvironment,
   );
@@ -1207,7 +1234,9 @@ const drawElement = (
           );
           context.fillStyle = "rgba(0, 0, 200, 0.04)";
 
-          context.lineWidth = FRAME_STYLE.strokeWidth / appState.zoom.value;
+          const styleZoom =
+            renderConfig.overview?.frameStyleZoom ?? appState.zoom.value;
+          context.lineWidth = FRAME_STYLE.strokeWidth / styleZoom;
           context.strokeStyle = applyDarkModeFilter(
             FRAME_STYLE.strokeColor,
             appState.theme === THEME.DARK,
@@ -1228,7 +1257,7 @@ const drawElement = (
               0,
               element.width,
               element.height,
-              FRAME_STYLE.radius / appState.zoom.value,
+              FRAME_STYLE.radius / styleZoom,
             );
             context.stroke();
             context.closePath();
@@ -1240,7 +1269,7 @@ const drawElement = (
       break;
     }
     case "freedraw": {
-      if (renderConfig.isExporting) {
+      if (renderConfig.isExporting || renderConfig.overview) {
         const [x1, y1, x2, y2] = getElementAbsoluteCoords(element, elementsMap);
         const cx = (x1 + x2) / 2 + appState.scrollX;
         const cy = (y1 + y2) / 2 + appState.scrollY;
