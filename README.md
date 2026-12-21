@@ -33,7 +33,7 @@ See the [upstream project](https://github.com/excalidraw/excalidraw), [SDK docs]
 
 - Hide `LiveCollaborationTrigger` in `excalidraw-app/App.tsx` at line 1376-1383.
 
-- Use local fonts in `scripts/woff2/woff2-vite-plugins.js` line 1.
+- Use local font preloads in `scripts/woff2/woff2-vite-plugins.js` line 19. Let Vite bundle the Assistant UI fonts through the relative URLs in `packages/excalidraw/fonts/fonts.css` line 4 rather than rewriting them in the plugin.
 
 - Disable `Sitemap` plugin in `excalidraw-app/vite.config.mts` at line 57-63.
 
