@@ -496,3 +496,10 @@ Uses browser native PDF rendering with **zero external dependencies**.
 - Keep the new context menu controller in `packages/excalidraw/components/App.contextMenu.tsx` near line 68 and retain Native file application in `packages/excalidraw/components/App.tsx` near line 11593. PDF embeds keep iOS pointer interaction near line 2010 and the rectangular hit tests in `packages/element/src/collision.ts` near line 656 and `packages/element/src/distance.ts` near line 49.
 - Keep host-owned Cmd/Ctrl+F, Native file and library handoff, viewport insets, and saved camera. `packages/excalidraw/tests/export.test.tsx` near line 171 decodes an exported SVG and checks the saved pan and zoom.
 - Use the live editor state for Native pen tool switching in `excalidraw-app/excalidrawZ/interaction.js` near line 5. Pen input before initialization is safe even when browser storage has no saved scene.
+
+### Upstream sync, 2026-12-21
+
+- Integrate 10 upstream commits from `3eeb6026b..9743fa54f` through origin master `fbc4d7d90`. The range includes the redesigned image export dialog, tiled PNG encoding with cancellation, and fixes for selection, frame deletion, and arrow binding.
+- Keep the Native Mermaid and Sloppy dependencies alongside the updated username generator in `excalidraw-app/package.json` near line 35. The lockfile retains the fork's dependency graph and PWA exclusions.
+- Preserve camera metadata in SVG and in the upstream tiled PNG path. See `packages/excalidraw/tests/export.test.tsx` near line 188 and `packages/excalidraw/tests/scene/tiledPng.test.ts` near line 565. Background exports check the original scene before updating its file handle in `packages/excalidraw/components/App.tsx` near line 2974. Native file application near line 11640 resets that scene and acknowledges the host.
+- Keep focus and timers in the dialog's owning document and window in `packages/excalidraw/components/Dialog.tsx` near line 55, including when the editor is embedded in another window.
