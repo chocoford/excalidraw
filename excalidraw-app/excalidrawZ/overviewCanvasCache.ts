@@ -1,7 +1,6 @@
-import rough from "roughjs/bin/rough";
-
 import { FRAME_STYLE } from "@excalidraw/common";
 import { getElementBounds, isFrameLikeElement } from "@excalidraw/element";
+import { rough } from "@excalidraw/sloppy";
 
 import type { StaticSceneRenderConfig } from "@excalidraw/excalidraw/scene/types";
 
@@ -18,7 +17,6 @@ const PREWARM_DELAY_MS = 450;
 
 type DrawScene = (
   config: StaticSceneRenderConfig,
-  buildingOverview?: boolean,
 ) => Generator<void, void, unknown>;
 
 type Overview = {
@@ -151,28 +149,25 @@ function* buildOverview(
   const scratchCanvas = canvas.ownerDocument.createElement("canvas");
   let complete = false;
   try {
-    yield* entry.drawScene(
-      {
-        ...config,
-        canvas: raster,
-        rc: rough.canvas(raster),
-        visibleElements,
-        appState: {
-          ...appState,
-          width: width / scale,
-          height: height / scale,
-          zoom: { value: zoom as typeof appState.zoom.value },
-          scrollX: -x / deviceZoom,
-          scrollY: -y / deviceZoom,
-          shouldCacheIgnoreZoom: true,
-        },
-        renderConfig: {
-          ...renderConfig,
-          overview: { scratchCanvas, frameStyleZoom: frameStyleZoom ?? zoom },
-        },
+    yield* entry.drawScene({
+      ...config,
+      canvas: raster,
+      rc: rough.canvas(raster),
+      visibleElements,
+      appState: {
+        ...appState,
+        width: width / scale,
+        height: height / scale,
+        zoom: { value: zoom as typeof appState.zoom.value },
+        scrollX: -x / deviceZoom,
+        scrollY: -y / deviceZoom,
+        shouldCacheIgnoreZoom: true,
       },
-      true,
-    );
+      renderConfig: {
+        ...renderConfig,
+        overview: { scratchCanvas, frameStyleZoom: frameStyleZoom ?? zoom },
+      },
+    });
     complete = true;
     return { canvas: raster, x, y, zoom, frameStyleZoom };
   } finally {

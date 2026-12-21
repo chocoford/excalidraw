@@ -24,14 +24,16 @@ describe("restore appState.fontTopPicks", () => {
           4, // unused id
           FONT_FAMILY.Assistant, // private
           FONT_FAMILY_FALLBACKS.Xiaolai,
-          FONT_FAMILY.Cascadia, // available non-default family
+          FONT_FAMILY.Virgil, // deprecated, but still pickable
+          "google:Roboto",
         ],
       } as any,
       null,
     );
     expect(restored.fontTopPicks).toEqual([
       FONT_FAMILY["Lilita One"],
-      FONT_FAMILY.Cascadia,
+      FONT_FAMILY.Virgil,
+      "google:Roboto",
     ]);
   });
 
@@ -50,7 +52,8 @@ describe("restore appState.fontTopPicks", () => {
       restoreAppState({ fontTopPicks: "junk" } as any, null).fontTopPicks,
     ).toBe(null);
     expect(
-      restoreAppState({ fontTopPicks: [4, "5"] } as any, null).fontTopPicks,
+      restoreAppState({ fontTopPicks: [4, "5", ":Roboto"] } as any, null)
+        .fontTopPicks,
     ).toBe(null);
   });
 });

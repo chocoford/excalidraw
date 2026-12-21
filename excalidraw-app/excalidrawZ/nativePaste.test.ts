@@ -2,7 +2,7 @@ import { vi } from "vitest";
 
 import { MIME_TYPES } from "@excalidraw/common";
 import { createPasteEvent } from "@excalidraw/excalidraw/clipboard";
-import { blobToArrayBuffer } from "@excalidraw/excalidraw/data/blob";
+import { blobToArrayBuffer } from "@excalidraw/excalidraw/data/arrayBuffer";
 
 import type {
   ClipboardData,

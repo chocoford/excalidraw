@@ -53,15 +53,18 @@ export const waitForExcalidrawZSceneReady = async (
     }
     return image;
   });
+  const sceneFonts = app.fonts.instance;
   const [fonts] = await abortable(
-    Promise.all([app.fonts.loadSceneFonts(), Promise.all(imageLoads)]),
+    Promise.all([sceneFonts.loadSceneFonts(), Promise.all(imageLoads)]),
     signal,
   );
   signal.throwIfAborted();
   if (app.api.isDestroyed) {
     throw new Error("Excalidraw API is destroyed");
   }
-  app.fonts.onLoaded(fonts);
+  if (app.fonts.instance === sceneFonts) {
+    sceneFonts.onLoaded(fonts);
+  }
   await abortable(
     new Promise<void>((resolve) => app.forceUpdate(() => resolve())),
     signal,

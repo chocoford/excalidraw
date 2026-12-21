@@ -20,7 +20,6 @@ import {
 } from "@excalidraw/excalidraw/tests/test-utils";
 
 import type { FileId } from "@excalidraw/element/types";
-import type { InteractiveCanvasRenderConfig } from "@excalidraw/excalidraw/scene/types";
 
 import ExcalidrawApp from "../App";
 import { LocalData } from "../data/LocalData";
@@ -84,7 +83,19 @@ afterEach(() => {
 it("applies pointer appearance to existing cursors and laser trails without another pointer move", async () => {
   await render(<ExcalidrawApp />);
   await startViewer(false, { visible: true, color: "#123456" });
-  vi.useFakeTimers();
+  vi.useFakeTimers({
+    toFake: [
+      "setTimeout",
+      "clearTimeout",
+      "requestAnimationFrame",
+      "cancelAnimationFrame",
+      "performance",
+    ],
+  });
+  const advanceFrames = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
   let sequence = 0;
   const receive = (payload: object) =>
     act(() =>
@@ -106,11 +117,13 @@ it("applies pointer appearance to existing cursors and laser trails without anot
     pointer: { x: 10, y: 10, tool: "laser" },
     button: "down",
   });
+  await advanceFrames(32);
   receive({
     type: "pointer",
     pointer: { x: 30, y: 20, tool: "laser" },
     button: "down",
   });
+  await advanceFrames(450);
   const svg = document.querySelector(".SVGLayer svg")!;
   const path = svg.querySelector("path")!;
   expect(path).not.toBeNull();
@@ -126,15 +139,11 @@ it("applies pointer appearance to existing cursors and laser trails without anot
     fills.length = 0;
     renderRemoteCursors({
       context,
-      renderConfig: {
-        remotePointerViewportCoords: new Map([[socketId, { x: 50, y: 50 }]]),
-        remotePointerButton: new Map([[socketId, "up"]]),
-        remotePointerUserStates: new Map(),
-        remotePointerUsernames: new Map(),
-      } as InteractiveCanvasRenderConfig,
+      remoteCursors: h.app.remoteCursors,
       appState: h.state,
       normalizedWidth: 200,
       normalizedHeight: 100,
+      now: svg.ownerDocument.defaultView!.performance.now(),
     });
   };
   renderCursor();
@@ -148,17 +157,13 @@ it("applies pointer appearance to existing cursors and laser trails without anot
       }),
     );
   appearance(true, "#abcdef");
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(16);
-  });
+  await advanceFrames(16);
   expect(svg.querySelector("path")).toBe(path);
   expect(path.getAttribute("fill")).toBe("#abcdef");
   renderCursor();
   expect(fills).toContain("#abcdef");
   appearance(true, null);
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(16);
-  });
+  await advanceFrames(16);
   const defaultColor = getClientColor(
     socketId,
     h.state.collaborators.get(socketId),
@@ -182,6 +187,7 @@ it("applies pointer appearance to existing cursors and laser trails without anot
     x: 50,
     y: 40,
   });
+  await advanceFrames(450);
   expect(svg.querySelector("path")?.getAttribute("fill")).toBe("#654321");
   act(() => window.excalidrawZHelper!.stopLocalViewerSession("room"));
   expect(svg.querySelectorAll("path")).toHaveLength(0);

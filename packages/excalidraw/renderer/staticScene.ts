@@ -47,8 +47,13 @@ import {
   getElementLinkImg,
   getLinkHandleFromCoords,
 } from "../components/hyperlink/helpers";
+import { frameTime, withShownElements } from "../remoteTransforms";
+import { addElementRenderOffsets } from "../renderOverrides";
 
-import { tryRenderOverview } from "../../../excalidraw-app/excalidrawZ/overviewCanvasCache";
+import {
+  cancelOverview,
+  tryRenderOverview,
+} from "../../../excalidraw-app/excalidrawZ/overviewCanvasCache";
 
 import {
   bootstrapCanvas,
@@ -337,24 +342,95 @@ const renderLinkIcon = (
     context.restore();
   }
 };
-function* drawStaticScene(
+
+type StaticSceneLayer = {
+  elements: readonly NonDeletedExcalidrawElement[];
+  draw: (element: NonDeletedExcalidrawElement) => void;
+};
+
+const getSceneGlides = (
+  canvas: StaticSceneRenderConfig["canvas"],
+  elementsMap: StaticSceneRenderConfig["elementsMap"],
+  renderConfig: StaticCanvasRenderConfig,
+) =>
+  canvas
+    ? renderConfig.remoteTransforms?.show(
+        frameTime(canvas.ownerDocument),
+        elementsMap,
+      ) ?? null
+    : null;
+
+// Keep one canvas, clip and set of binding maps for the entire draw. The
+// preview can pause between elements without changing their paint order.
+const prepareStaticScene = (
   {
     canvas,
     rc,
-    elementsMap,
-    allElementsMap,
-    visibleElements,
+    elementsMap: givenElementsMap,
+    allElementsMap: givenAllElementsMap,
+    visibleElements: givenVisibleElements,
+    renderer,
     scale,
     appState: unsnappedAppState,
-    renderConfig,
+    renderConfig: givenRenderConfig,
   }: StaticSceneRenderConfig,
-  buildingOverview = false,
-): Generator<void, void, unknown> {
+  glides = getSceneGlides(canvas, givenElementsMap, givenRenderConfig),
+): StaticSceneLayer[] => {
   if (canvas === null) {
-    return;
+    return [];
   }
 
-  const { renderGrid = true, isExporting } = renderConfig;
+  const renderConfig = glides?.offsets.size
+    ? {
+        ...givenRenderConfig,
+        elementRenderOverrides: addElementRenderOffsets(
+          givenRenderConfig.elementRenderOverrides,
+          glides.offsets,
+        ),
+      }
+    : givenRenderConfig;
+  // an element on its way to another size or shape is drawn as another one,
+  // and is that one to everything drawn with it: its label, what it clips
+  const reshaped = glides?.elements.size ? glides.elements : null;
+  const elementsMap = reshaped
+    ? withShownElements(givenElementsMap, reshaped)
+    : givenElementsMap;
+  const allElementsMap = reshaped
+    ? withShownElements(givenAllElementsMap, reshaped)
+    : givenAllElementsMap;
+  // The destination may be off screen while the element is still in view.
+  // Recheck only the gliding elements, in their current shape and position,
+  // keeping scene order and the host's own render offsets.
+  let visibleElements = givenVisibleElements;
+  if (renderer && glides && (glides.offsets.size || reshaped)) {
+    const offsets = new Map<string, { x: number; y: number }>();
+    for (const changed of [glides.offsets, glides.elements]) {
+      for (const id of changed.keys()) {
+        offsets.set(
+          id,
+          renderConfig.elementRenderOverrides?.get(id)?.offset ?? {
+            x: 0,
+            y: 0,
+          },
+        );
+      }
+    }
+    visibleElements = renderer.getVisibleElementsWithRenderOffsets(
+      givenVisibleElements,
+      givenElementsMap,
+      unsnappedAppState,
+      offsets,
+      elementsMap,
+    );
+  }
+  if (reshaped) {
+    visibleElements = visibleElements.map(
+      (element) =>
+        (reshaped.get(element.id) as typeof element | undefined) ?? element,
+    );
+  }
+
+  const { renderGrid = true, isExporting, overview } = renderConfig;
   // export draws vectors, not cached bitmaps — nothing to keep on the grid
   const appState = isExporting
     ? unsnappedAppState
@@ -372,7 +448,7 @@ function* drawStaticScene(
     normalizedHeight,
     theme: appState.theme,
     isExporting,
-    viewBackgroundColor: buildingOverview
+    viewBackgroundColor: overview
       ? "transparent"
       : appState.viewBackgroundColor,
   });
@@ -381,7 +457,7 @@ function* drawStaticScene(
   context.scale(appState.zoom.value, appState.zoom.value);
 
   // Grid
-  if (renderGrid && !buildingOverview) {
+  if (renderGrid && !overview) {
     strokeGrid(
       context,
       appState.gridSize,
@@ -476,106 +552,48 @@ function* drawStaticScene(
     }
   };
 
-  const paintElement = (element: NonDeletedExcalidrawElement) => {
-    try {
-      if (
-        isTextElement(element) &&
-        element.containerId &&
-        elementsMap.has(element.containerId)
-      ) {
-        // will be rendered with the container
-        return;
-      }
-
-      const boundTextElement = getBoundTextElement(element, elementsMap);
-
-      const renderState = getRenderState(element);
-      withSavedContext(context, () => {
-        clipElementToFrame(element, renderState);
-        renderElement(
-          element,
-          elementsMap,
-          allElementsMap,
-          rc,
-          context,
-          renderConfig,
-          appState,
-          renderState,
-        );
-
-        if (boundTextElement) {
-          renderElement(
-            boundTextElement,
-            elementsMap,
-            allElementsMap,
-            rc,
-            context,
-            renderConfig,
-            appState,
-          );
-        }
-      });
-
-      if (!isExporting && renderConfig.renderLinks !== false) {
-        renderLinkIcon(
-          element,
-          context,
-          appState,
-          elementsMap,
-          renderState,
-          scale,
-          getRenderEnvironment(renderConfig.renderEnvironment),
-        );
-      }
-    } catch (error: any) {
-      logElementRenderError(error, element);
-    }
-  };
-
-  const paintIframeLikeElement = (element: NonDeletedExcalidrawElement) => {
-    try {
-      const renderState = getRenderState(element);
-      withSavedContext(context, () => {
-        clipElementToFrame(element, renderState);
-        renderElement(
-          element,
-          elementsMap,
-          allElementsMap,
-          rc,
-          context,
-          renderConfig,
-          appState,
-          renderState,
-        );
-
+  const content: StaticSceneLayer = {
+    elements: visibleElements.filter((el) => !isIframeLikeElement(el)),
+    draw: (element) => {
+      try {
         if (
-          isIframeLikeElement(element) &&
-          (isExporting ||
-            (isEmbeddableElement(element) &&
-              renderConfig.embedsValidationStatus.get(element.id) !== true)) &&
-          element.width &&
-          element.height
+          isTextElement(element) &&
+          element.containerId &&
+          elementsMap.has(element.containerId)
         ) {
-          const label = {
-            ...createPlaceholderEmbeddableLabel(
-              element,
-              renderConfig.renderEnvironment,
-            ),
-            // Synthetic visual: resolve overrides and frame opacity through
-            // its owner, without creating another animation target.
-            id: element.id,
-            frameId: element.frameId,
-          };
+          // will be rendered with the container
+          return;
+        }
+
+        const boundTextElement = getBoundTextElement(element, elementsMap);
+
+        const renderState = getRenderState(element);
+        withSavedContext(context, () => {
+          clipElementToFrame(element, renderState);
           renderElement(
-            label,
+            element,
             elementsMap,
             allElementsMap,
             rc,
             context,
             renderConfig,
             appState,
+            renderState,
           );
-        }
+
+          if (boundTextElement) {
+            renderElement(
+              boundTextElement,
+              elementsMap,
+              allElementsMap,
+              rc,
+              context,
+              renderConfig,
+              appState,
+            );
+          }
+        });
+
         if (!isExporting && renderConfig.renderLinks !== false) {
           renderLinkIcon(
             element,
@@ -587,53 +605,147 @@ function* drawStaticScene(
             getRenderEnvironment(renderConfig.renderEnvironment),
           );
         }
-      });
-    } catch (error: any) {
-      logElementRenderError(error, element);
-    }
+      } catch (error: any) {
+        logElementRenderError(error, element);
+      }
+    },
   };
 
-  const iframeLikeElements = [];
-  for (const element of visibleElements) {
-    if (isIframeLikeElement(element)) {
-      iframeLikeElements.push(element);
-    } else {
-      paintElement(element);
-    }
-    if (buildingOverview) {
+  // render embeddables on top
+  const embeds: StaticSceneLayer = {
+    elements: visibleElements.filter(isIframeLikeElement),
+    draw: (element) => {
+      try {
+        const renderState = getRenderState(element);
+        withSavedContext(context, () => {
+          clipElementToFrame(element, renderState);
+          renderElement(
+            element,
+            elementsMap,
+            allElementsMap,
+            rc,
+            context,
+            renderConfig,
+            appState,
+            renderState,
+          );
+
+          if (
+            isIframeLikeElement(element) &&
+            (isExporting ||
+              (isEmbeddableElement(element) &&
+                renderConfig.embedsValidationStatus.get(element.id) !==
+                  true)) &&
+            element.width &&
+            element.height
+          ) {
+            const label = {
+              ...createPlaceholderEmbeddableLabel(
+                element,
+                renderConfig.renderEnvironment,
+              ),
+              // Synthetic visual: resolve overrides and frame opacity through
+              // its owner, without creating another animation target.
+              id: element.id,
+              frameId: element.frameId,
+            };
+            renderElement(
+              label,
+              elementsMap,
+              allElementsMap,
+              rc,
+              context,
+              renderConfig,
+              appState,
+            );
+          }
+          if (!isExporting && renderConfig.renderLinks !== false) {
+            renderLinkIcon(
+              element,
+              context,
+              appState,
+              elementsMap,
+              renderState,
+              scale,
+              getRenderEnvironment(renderConfig.renderEnvironment),
+            );
+          }
+        });
+      } catch (error: any) {
+        logElementRenderError(error, element);
+      }
+    },
+  };
+
+  const pending: StaticSceneLayer = {
+    elements: renderConfig.pendingFlowchartNodes ?? [],
+    draw: (element) => {
+      try {
+        renderElement(
+          element,
+          elementsMap,
+          allElementsMap,
+          rc,
+          context,
+          renderConfig,
+          appState,
+        );
+      } catch (error) {
+        logElementRenderError(error, element);
+      }
+    },
+  };
+  return [content, embeds, pending];
+};
+
+function* drawOverviewScene(
+  config: StaticSceneRenderConfig,
+): Generator<void, void, unknown> {
+  for (const { elements, draw } of prepareStaticScene(config, null)) {
+    for (const element of elements) {
+      draw(element);
       yield;
     }
   }
-
-  // Embeddables are drawn last on both the main canvas and the overview.
-  for (const element of iframeLikeElements) {
-    paintIframeLikeElement(element);
-    if (buildingOverview) {
-      yield;
-    }
-  }
-
-  // render pending nodes for flowcharts
-  renderConfig.pendingFlowchartNodes?.forEach((element) => {
-    try {
-      renderElement(
-        element,
-        elementsMap,
-        allElementsMap,
-        rc,
-        context,
-        renderConfig,
-        appState,
-      );
-    } catch (error) {
-      logElementRenderError(error, element);
-    }
-  });
 }
 
 const _renderStaticScene = (config: StaticSceneRenderConfig) => {
-  if (!tryRenderOverview(config, drawStaticScene)) {
-    drawStaticScene(config).next();
+  // A throttled draw can run after the next remote step has already arrived.
+  const glides = getSceneGlides(
+    config.canvas,
+    config.elementsMap,
+    config.renderConfig,
+  );
+  if (glides?.offsets.size || glides?.elements.size) {
+    cancelOverview(config.canvas);
+  } else if (tryRenderOverview(config, drawOverviewScene)) {
+    return;
+  }
+  for (const { elements, draw } of prepareStaticScene(config, glides)) {
+    elements.forEach(draw);
+  }
+};
+
+export const renderStaticSceneInBatches = async (
+  config: StaticSceneRenderConfig,
+  ownerWindow: Window,
+  signal: AbortSignal,
+) => {
+  const { performance } = ownerWindow;
+  // Leave time in each frame for input, layout and paint.
+  const budget = 10;
+  let start = performance.now();
+  for (const { elements, draw } of prepareStaticScene(config)) {
+    for (const element of elements) {
+      if (performance.now() - start >= budget) {
+        await new Promise((resolve) => ownerWindow.setTimeout(resolve, 0));
+        if (signal.aborted) {
+          return;
+        }
+        start = performance.now();
+      }
+      draw(element);
+    }
   }
 };
 
@@ -696,5 +808,7 @@ export const renderStaticScene = (
     return;
   }
 
+  // An immediate draw supersedes any queued frame for the same canvas.
+  cancelStaticSceneThrottle(renderConfig.canvas);
   _renderStaticScene(renderConfig);
 };

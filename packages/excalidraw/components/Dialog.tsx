@@ -11,9 +11,9 @@ import {
   useExcalidrawContainer,
   useEditorInterface,
   useExcalidrawSetAppState,
-} from "./App";
+} from "./App.context";
 import { Island } from "./Island";
-import { isLibraryMenuOpenAtom } from "./LibraryMenu";
+import { isLibraryMenuOpenAtom } from "./libraryMenuAtoms";
 import { Modal } from "./Modal";
 import { CloseIcon } from "./icons";
 
@@ -27,8 +27,12 @@ export interface DialogProps {
   size?: DialogSize;
   onCloseRequest(): void;
   title: React.ReactNode | false;
-  autofocus?: boolean;
+  /** `true` focuses the first control (after the close button), "dialog" the
+   * dialog itself */
+  autofocus?: boolean | "dialog";
   closeOnClickOutside?: boolean;
+  /** phones always show the button */
+  showCloseButton?: boolean;
 }
 
 function getDialogSize(size: DialogSize): number {
@@ -49,19 +53,28 @@ function getDialogSize(size: DialogSize): number {
 
 export const Dialog = (props: DialogProps) => {
   const [islandNode, setIslandNode] = useCallbackRefState<HTMLDivElement>();
-  const [lastActiveElement] = useState(document.activeElement);
-  const { id } = useExcalidrawContainer();
+  const { id, container: editorContainer } = useExcalidrawContainer();
+  const [lastActiveElement] = useState(
+    () =>
+      (editorContainer?.ownerDocument.activeElement ??
+        null) as HTMLElement | null,
+  );
   const isFullscreen = useEditorInterface().formFactor === "phone";
 
   useEffect(() => {
-    if (!islandNode) {
+    // The modal's content can be focused independently of its controls.
+    const container = islandNode?.parentElement;
+    const ownerDocument = islandNode?.ownerDocument;
+    const ownerWindow = ownerDocument?.defaultView;
+    if (!islandNode || !container || !ownerDocument || !ownerWindow) {
       return;
     }
 
     const focusableElements = queryFocusableElements(islandNode);
-
-    setTimeout(() => {
-      if (focusableElements.length > 0 && props.autofocus !== false) {
+    const focusTimer = ownerWindow.setTimeout(() => {
+      if (props.autofocus === "dialog") {
+        container.focus();
+      } else if (focusableElements.length > 0 && props.autofocus !== false) {
         // If there's an element other than close, focus it.
         (focusableElements[1] || focusableElements[0]).focus();
       }
@@ -70,12 +83,18 @@ export const Dialog = (props: DialogProps) => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === KEYS.TAB) {
         const focusableElements = queryFocusableElements(islandNode);
-        const { activeElement } = document;
+        if (!focusableElements.length) {
+          return;
+        }
+        const { activeElement } = ownerDocument;
         const currentIndex = focusableElements.findIndex(
           (element) => element === activeElement,
         );
 
-        if (currentIndex === 0 && event.shiftKey) {
+        if (
+          (currentIndex === 0 || activeElement === container) &&
+          event.shiftKey
+        ) {
           focusableElements[focusableElements.length - 1].focus();
           event.preventDefault();
         } else if (
@@ -88,9 +107,12 @@ export const Dialog = (props: DialogProps) => {
       }
     };
 
-    islandNode.addEventListener("keydown", handleKeyDown);
+    container.addEventListener("keydown", handleKeyDown);
 
-    return () => islandNode.removeEventListener("keydown", handleKeyDown);
+    return () => {
+      ownerWindow.clearTimeout(focusTimer);
+      container.removeEventListener("keydown", handleKeyDown);
+    };
   }, [islandNode, props.autofocus]);
 
   const setAppState = useExcalidrawSetAppState();
@@ -99,7 +121,7 @@ export const Dialog = (props: DialogProps) => {
   const onClose = () => {
     setAppState({ openMenu: null });
     setIsLibraryMenuOpen(false);
-    (lastActiveElement as HTMLElement).focus();
+    lastActiveElement?.focus();
     props.onCloseRequest();
   };
 
@@ -119,7 +141,7 @@ export const Dialog = (props: DialogProps) => {
             <span className="Dialog__titleContent">{props.title}</span>
           </h2>
         )}
-        {isFullscreen && (
+        {(isFullscreen || props.showCloseButton) && (
           <button
             className="Dialog__close"
             onClick={onClose}

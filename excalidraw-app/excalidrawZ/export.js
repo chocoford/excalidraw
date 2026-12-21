@@ -1,4 +1,4 @@
-import rough from "roughjs/bin/rough";
+import { rough } from "@excalidraw/sloppy";
 
 import { THEME, arrayToMap, toBrandedType } from "../../packages/common/src";
 import {

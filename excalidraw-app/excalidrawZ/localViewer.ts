@@ -1,9 +1,6 @@
 import { viewportCoordsToSceneCoords } from "@excalidraw/common";
-import {
-  CaptureUpdateAction,
-  deepCopyElement,
-  getVisibleSceneBounds,
-} from "@excalidraw/element";
+import { deepCopyElement, getVisibleSceneBounds } from "@excalidraw/element";
+import { CaptureUpdateAction } from "@excalidraw/history";
 import { reconcileElements } from "@excalidraw/excalidraw/data/reconcile";
 import { restoreElements } from "@excalidraw/excalidraw/data/restore";
 

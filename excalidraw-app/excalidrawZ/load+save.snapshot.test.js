@@ -1,5 +1,8 @@
+import { vi } from "vitest";
+
 import { MIME_TYPES } from "@excalidraw/common";
-import * as blobData from "@excalidraw/excalidraw/data/blob";
+
+import * as blobData from "../../packages/excalidraw/data/blob";
 
 import * as indexDB from "./indexdb+";
 import {

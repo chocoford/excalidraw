@@ -1,4 +1,3 @@
-import rough from "roughjs/bin/rough";
 import { vi } from "vitest";
 
 import { toBrandedType } from "@excalidraw/common";
@@ -10,9 +9,10 @@ import {
 } from "@excalidraw/element";
 import { getDefaultAppState } from "@excalidraw/excalidraw/appState";
 import { renderStaticScene } from "@excalidraw/excalidraw/renderer/staticScene";
-import { getNormalizedZoom } from "@excalidraw/excalidraw/scene";
+import { getNormalizedZoom } from "@excalidraw/excalidraw/scene/normalize";
 import { API } from "@excalidraw/excalidraw/tests/helpers/api";
 import { pointFrom } from "@excalidraw/math";
+import { rough } from "@excalidraw/sloppy";
 
 import type { StaticSceneRenderConfig } from "@excalidraw/excalidraw/scene/types";
 import type { LocalPoint } from "@excalidraw/math";
@@ -353,6 +353,32 @@ describe("ExcalidrawZ overview canvas cache", () => {
     expect(
       nodes.slice(1).every((node) => !elementWithCanvasCache.has(node)),
     ).toBe(true);
+  });
+
+  it("draws remote transforms live instead of using a previously cached overview", () => {
+    const { config, strokes } = createCanvas();
+    const draw = vi.spyOn(config.canvas.getContext("2d")!, "drawImage");
+    const offsets = new Map<string, { x: number; y: number }>();
+    const sceneConfig = {
+      ...config,
+      visibleElements: [strokes[0]],
+      renderConfig: {
+        ...config.renderConfig,
+        remoteTransforms: { show: () => ({ offsets, elements: new Map() }) },
+      },
+    };
+    renderStaticScene(sceneConfig);
+    finishBuild();
+    expect(draw).toHaveBeenCalledTimes(1);
+    const raster = draw.mock.calls[0][0] as HTMLCanvasElement;
+
+    offsets.set(strokes[0].id, { x: 25, y: 30 });
+    renderStaticScene(sceneConfig);
+    expect(raster.width).toBe(0);
+    expect(draw).toHaveBeenCalledTimes(1);
+    const lastDraw = vi.mocked(renderElement).mock.calls.at(-1)!;
+    expect(lastDraw[4].canvas).toBe(config.canvas);
+    expect(lastDraw[7]?.offset).toEqual({ x: 25, y: 30 });
   });
 
   it("reuses the frame raster during zoom and repaints with the settled frame radius", () => {

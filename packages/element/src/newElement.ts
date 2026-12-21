@@ -15,6 +15,8 @@ import {
   getLineHeight,
 } from "@excalidraw/common";
 
+import type { FontFamily } from "@excalidraw/common";
+
 import type { Radians } from "@excalidraw/math";
 
 import type { MarkOptional, Merge } from "@excalidraw/common/utility-types";
@@ -28,6 +30,7 @@ import {
   normalizeStickyNoteBackgroundColor,
   normalizeStickyNoteStrokeColor,
 } from "./stickyNote";
+import { normalizeEllipseArc } from "./ellipseArc";
 import { getBoundTextMaxWidth } from "./textElement";
 import { normalizeText, measureText } from "./textMeasurements";
 import { wrapText } from "./textWrapping";
@@ -47,8 +50,8 @@ import type {
   TextAlign,
   VerticalAlign,
   Arrowhead,
+  ExcalidrawEllipseElement,
   ExcalidrawFreeDrawElement,
-  FontFamilyValues,
   ExcalidrawTextContainer,
   ExcalidrawFrameElement,
   ExcalidrawEmbeddableElement,
@@ -174,12 +177,21 @@ const _newElementBase = <T extends ExcalidrawElement>(
   return element;
 };
 
-export const newElement = (
-  opts: {
-    type: ExcalidrawGenericElement["type"];
-  } & ElementConstructorOpts,
-): NonDeleted<ExcalidrawGenericElement> =>
-  _newElementBase<ExcalidrawGenericElement>(opts.type, opts);
+export const newElement = ({
+  arc,
+  ...opts
+}: {
+  type: ExcalidrawGenericElement["type"];
+  /** for an ellipse: the part of it to draw */
+  arc?: ExcalidrawEllipseElement["arc"];
+} & ElementConstructorOpts): NonDeleted<ExcalidrawGenericElement> => {
+  const element = _newElementBase<ExcalidrawGenericElement>(opts.type, opts);
+  return (
+    element.type === "ellipse"
+      ? { ...element, arc: normalizeEllipseArc(arc) }
+      : element
+  ) as NonDeleted<ExcalidrawGenericElement>;
+};
 
 /**
  * Style invariants of a sticky note: never-transparent colors, solid fill.
@@ -340,7 +352,7 @@ export const newTextElement = (
     text: string;
     originalText?: string;
     fontSize?: number;
-    fontFamily?: FontFamilyValues;
+    fontFamily?: FontFamily;
     textAlign?: TextAlign;
     verticalAlign?: VerticalAlign;
     containerId?: ExcalidrawTextContainer["id"] | null;
