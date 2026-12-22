@@ -18,13 +18,27 @@ export const loadHTMLImageElement = (
   dataURL: DataURL,
   createImage: () => HTMLImageElement = () =>
     getRenderEnvironment().createImage(),
+  signal?: AbortSignal,
 ) => {
   return new Promise<HTMLImageElement>((resolve, reject) => {
+    signal?.throwIfAborted();
     const image = createImage();
+    const cleanup = () => {
+      signal?.removeEventListener("abort", abort);
+      image.onload = image.onerror = null;
+    };
+    const abort = () => {
+      cleanup();
+      image.removeAttribute?.("src");
+      reject(signal?.reason);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
     image.onload = () => {
+      cleanup();
       resolve(image);
     };
     image.onerror = (error) => {
+      cleanup();
       reject(error);
     };
     image.src = dataURL;
@@ -38,6 +52,7 @@ export const updateImageCache = async ({
   files,
   imageCache,
   createImage,
+  signal,
 }: {
   fileIds: FileId[];
   files: BinaryFiles;
@@ -45,7 +60,9 @@ export const updateImageCache = async ({
   /** creates images in the owner window so cross-document scenes keep
    * runtime ownership of their HTMLImageElements */
   createImage?: () => HTMLImageElement;
+  signal?: AbortSignal;
 }) => {
+  signal?.throwIfAborted();
   const updatedFiles = new Map<FileId, true>();
   const erroredFiles = new Map<FileId, true>();
 
@@ -57,13 +74,17 @@ export const updateImageCache = async ({
         return promises.concat(
           (async () => {
             try {
-              if (fileData.mimeType === MIME_TYPES.binary || fileData.mimeType === PDF_MIME_TYPE) {
+              if (
+                fileData.mimeType === MIME_TYPES.binary ||
+                fileData.mimeType === PDF_MIME_TYPE
+              ) {
                 throw new Error("Only images can be added to ImageCache");
               }
 
               const imagePromise = loadHTMLImageElement(
                 fileData.dataURL,
                 createImage,
+                signal,
               );
               const data = {
                 image: imagePromise,
@@ -85,6 +106,8 @@ export const updateImageCache = async ({
       return promises;
     }, [] as Promise<any>[]),
   );
+
+  signal?.throwIfAborted();
 
   return {
     imageCache,

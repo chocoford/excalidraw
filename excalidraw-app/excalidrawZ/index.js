@@ -35,6 +35,7 @@ import {
   exportElementsToSvg,
   exportViewportToBlob,
 } from "./export";
+import { createNativePngExportBridge } from "./nativePngExport";
 import { mermaidToElements, insertFromMermaid } from "./mermaid";
 import { createMathImage, insertMathImage, updateMathImage } from "./math";
 import {
@@ -613,6 +614,11 @@ document.addEventListener(
   true,
 );
 
+const nativePngExport = createNativePngExportBridge(
+  window,
+  () => window.excalidrawZHelper?._api,
+);
+
 window.excalidrawZHelper = {
   sendMessage,
 
@@ -648,6 +654,7 @@ window.excalidrawZHelper = {
   exportElementsToBlob,
   exportElementsToSvg,
   exportViewportToBlob,
+  ...nativePngExport,
 
   // Mermaid
   mermaidToElements,

@@ -69,6 +69,8 @@ type ExcalidrawZNativePasteCompletion = { requestId: string } & (
 
 type ExcalidrawZNativeFileDrop =
   import("../../excalidraw-app/excalidrawZ/nativeFileDrop").NativeFileDrop;
+type ExcalidrawZNativePngExportBridge =
+  import("../../excalidraw-app/excalidrawZ/nativePngExport").NativePngExportBridge;
 
 interface Window {
   __excalidrawZLocalViewer?: boolean;
@@ -82,7 +84,7 @@ interface Window {
   gtag: Function;
   sa_event: Function;
   fathom: { trackEvent: Function };
-  excalidrawZHelper?: {
+  excalidrawZHelper?: Partial<ExcalidrawZNativePngExportBridge> & {
     localViewerProtocolVersion: 1;
     startLocalViewerSession: (options: {
       role: "editor" | "viewer";

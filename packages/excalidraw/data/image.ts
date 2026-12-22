@@ -58,15 +58,19 @@ export const pngEnd = encodePngChunk("IEND", new Uint8Array());
 export const encodePngMetadata = async ({
   blob,
   metadata,
+  signal,
 }: {
   blob: Blob;
   metadata: string;
+  signal?: AbortSignal;
 }) => {
+  signal?.throwIfAborted();
   // Both encoders end with a 12-byte IEND. Check just that chunk so a
   // truncated blob can't silently turn into a corrupt scene file.
   const end = new Uint8Array(
     await blobToArrayBuffer(blob.slice(-pngEnd.length)),
   );
+  signal?.throwIfAborted();
   if (!pngEnd.every((byte, i) => byte === end[i])) {
     throw new Error("Missing PNG end chunk");
   }

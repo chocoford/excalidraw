@@ -580,10 +580,12 @@ const configExportDimension = async ({
   config,
   renderEnvironment,
   preview,
+  signal,
 }: {
   data: ExportSceneData;
   config?: ExportSceneConfig;
   preview?: ExportPreview;
+  signal?: AbortSignal;
   /** measures what the export adds (frame labels) */
   renderEnvironment: RenderEnvironment;
 }) => {
@@ -620,6 +622,7 @@ const configExportDimension = async ({
     await Fonts.registerElementsFonts(exportedElements, fonts, {
       recordFailure: false,
     });
+    signal?.throwIfAborted();
   }
   // nothing else would tell: the text just comes out in another font
   Fonts.warnAboutUnresolvableFonts(exportedElements, fonts);
@@ -735,6 +738,7 @@ const configExportDimension = async ({
   } else {
     await Fonts.loadElementsFonts(elements, fonts, { recordFailure: false });
   }
+  signal?.throwIfAborted();
 
   // value used to scale the canvas context. By default, we use this to
   // make the canvas fit into the frame (e.g. for `cfg.fit` set to `contain`).
@@ -898,10 +902,40 @@ const configExportDimension = async ({
 // Canvas and raster exports
 // ---------------------------------------------------------------------------
 
+const roundCanvasExportSize = ({
+  exportWidth,
+  exportHeight,
+}: {
+  exportWidth: number;
+  exportHeight: number;
+}) => ({
+  // Assigning a fractional dimension to a canvas would truncate it.
+  width: Math.max(1, Math.round(exportWidth)),
+  height: Math.max(1, Math.round(exportHeight)),
+});
+
+/** Measures the final raster size without decoding images or rendering. */
+export const measureCanvasExport = async ({
+  data,
+  config,
+}: {
+  data: Pick<ExportSceneData, "elements">;
+  config?: ExportSceneConfig;
+}) =>
+  roundCanvasExportSize(
+    await configExportDimension({
+      data,
+      config,
+      renderEnvironment: getExportRenderEnvironment(config?.environment),
+    }),
+  );
+
 const prepareCanvasExport = async (
   { data, config }: { data: ExportSceneData; config?: ExportSceneConfig },
   preview?: ExportPreview,
+  { signal, onSize }: Pick<ExportToPngConfig, "signal" | "onSize"> = {},
 ) => {
+  signal?.throwIfAborted();
   const renderEnvironment = getExportRenderEnvironment(config?.environment);
 
   const {
@@ -921,16 +955,17 @@ const prepareCanvasExport = async (
     backgroundColor,
     paintedBackgroundColor,
     theme,
-  } = await configExportDimension({ data, config, renderEnvironment, preview });
+  } = await configExportDimension({
+    data,
+    config,
+    renderEnvironment,
+    preview,
+    signal,
+  });
 
-  const canvas = renderEnvironment.createCanvas();
-
-  // Request a CPU-backed context before anything else (rough.canvas() below)
-  // creates one without options. Chrome's GPU canvas backend (Skia Graphite)
-  // antialiases paths with 4x MSAA, so GPU-backed exports come out jaggy, and
-  // large ones also allocate multisample buffers many times the bitmap's size
-  // in GPU memory. The pixels are read back to the CPU for encoding anyway.
-  canvas.getContext("2d", { willReadFrequently: true });
+  signal?.throwIfAborted();
+  const size = roundCanvasExportSize({ exportWidth, exportHeight });
+  onSize?.(size);
 
   const { imageCache } = await updateImageCache({
     imageCache: new Map(),
@@ -939,7 +974,17 @@ const prepareCanvasExport = async (
     ),
     files: data.files || {},
     createImage: renderEnvironment.createImage,
+    signal,
   });
+  signal?.throwIfAborted();
+  const canvas = renderEnvironment.createCanvas();
+
+  // Request a CPU-backed context before anything else (rough.canvas() below)
+  // creates one without options. Chrome's GPU canvas backend (Skia Graphite)
+  // antialiases paths with 4x MSAA, so GPU-backed exports come out jaggy, and
+  // large ones also allocate multisample buffers many times the bitmap's size
+  // in GPU memory. The pixels are read back to the CPU for encoding anyway.
+  canvas.getContext("2d", { willReadFrequently: true });
 
   const scene: StaticSceneRenderConfig = {
     canvas,
@@ -983,13 +1028,7 @@ const prepareCanvasExport = async (
     },
   };
 
-  // Round before choosing a render target. Assigning a fractional dimension
-  // to a canvas truncates it (e.g. 28.999999999999996 loses a pixel).
-  return {
-    scene,
-    width: Math.max(1, Math.round(exportWidth)),
-    height: Math.max(1, Math.round(exportHeight)),
-  };
+  return { scene, ...size };
 };
 
 type CanvasExport = Awaited<ReturnType<typeof prepareCanvasExport>>;
@@ -1005,7 +1044,9 @@ const exportToPng = async (
   target: CanvasExport,
   config?: ExportToPngConfig,
 ) => {
-  if (!shouldTilePng(target.width, target.height)) {
+  // A browser canvas encoder cannot be interrupted. Opt-in cancellation
+  // always uses the tiled encoder, including for smaller PNGs.
+  if (!config?.signal && !shouldTilePng(target.width, target.height)) {
     try {
       return await canvasToBlob(renderExportCanvas(target));
     } catch (error) {
@@ -1026,6 +1067,7 @@ const exportToPng = async (
     ...target,
     onProgress: config?.onProgress,
     allowLargeScene: config?.allowLargeScene,
+    signal: config?.signal,
   });
 };
 
@@ -1432,11 +1474,12 @@ export const createExportPreview = (
 export const getExportSize = (
   { width, height, padding }: ExportContentSize,
   scale: number,
-): { width: number; height: number } => ({
-  // same arithmetic as `prepareCanvasExport` so the rounding matches
-  width: Math.max(1, Math.round(width * scale + padding * 2 * scale)),
-  height: Math.max(1, Math.round(height * scale + padding * 2 * scale)),
-});
+): { width: number; height: number } =>
+  roundCanvasExportSize({
+    // Same arithmetic as `configExportDimension`.
+    exportWidth: width * scale + padding * 2 * scale,
+    exportHeight: height * scale + padding * 2 * scale,
+  });
 
 // The system clipboard can expand a small PNG into one or more full bitmaps.
 // Allow 8K UHD while limiting one RGBA copy to 160 MB, independently of
@@ -1484,6 +1527,10 @@ type ExportToPngConfig = ExportSceneConfig & {
   /** Allow a confirmed large drawing to exceed the unscaled area guard.
    * The encoder's absolute pixel and edge limits still apply. */
   allowLargeScene?: boolean;
+  /** Cancel preparation or tiled rendering and encoding. */
+  signal?: AbortSignal;
+  /** Exact rounded output dimensions, before image decoding and rendering. */
+  onSize?: (size: { width: number; height: number }) => void;
   /**
    * Fraction of rows encoded (0–1) for tiled PNGs. The browser's native
    * encoder has no progress events. Metadata and saving happen afterwards.
@@ -1523,7 +1570,11 @@ const exportToBlob = async (
     config = { ...config, canvasBackgroundColor: undefined };
   }
 
-  const prepared = await prepareCanvasExport({ data, config });
+  const prepared = await prepareCanvasExport(
+    { data, config },
+    undefined,
+    opts.type === "png" ? opts.config : undefined,
+  );
   if (opts.type === "jpeg") {
     return canvasToBlob(
       renderExportCanvas(prepared),
@@ -1541,9 +1592,17 @@ const exportToBlob = async (
     );
   }
   const blob = await exportToPng(prepared, opts.config);
+  const signal = opts.config?.signal;
+  signal?.throwIfAborted();
   if (opts.config?.embedScene) {
+    const ownerWindow = prepared.scene.canvas.ownerDocument.defaultView;
+    if (signal && ownerWindow) {
+      await new Promise((resolve) => ownerWindow.setTimeout(resolve, 0));
+      signal.throwIfAborted();
+    }
     return encodePngMetadata({
       blob,
+      signal,
       metadata: serializeAsJSON(
         // Keep the original ids and exclude synthetic elements like frame labels.
         restoreElements(data.elements, null),

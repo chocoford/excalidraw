@@ -1,5 +1,6 @@
 import { inflateSync } from "node:zlib";
 
+import { Deflate } from "pako";
 import extractChunks from "png-chunks-extract";
 
 import { MIME_TYPES } from "@excalidraw/common";
@@ -497,6 +498,133 @@ describe("large PNG exports", () => {
     const { rows, colorType } = await readPng(blob);
     expect(colorType).toBe(2);
     expect(rows.length).toBe((1 + 3 * 17000) * 64);
+  });
+
+  it("aborts while a compression worker is still processing a band", async () => {
+    const controller = new AbortController();
+    const terminate = vi.fn();
+    const post = vi.fn();
+    vi.stubGlobal("CompressionStream", class {});
+    vi.stubGlobal(
+      "Worker",
+      class {
+        terminate = terminate;
+        postMessage() {
+          post();
+          setTimeout(() => controller.abort(), 0);
+          // The worker never answers; cancellation must not wait for the timeout.
+        }
+      },
+    );
+    const canvas = document.createElement("canvas");
+    const elements = [
+      API.createElement({ type: "rectangle", width: 17000, height: 10 }),
+    ];
+    const onProgress = vi.fn();
+    await expect(
+      exportScene({
+        type: "png",
+        data: { elements },
+        config: {
+          padding: 0,
+          signal: controller.signal,
+          onProgress,
+          environment: { createCanvas: () => canvas },
+        },
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(terminate).toHaveBeenCalledTimes(1);
+    expect(canvas.width).toBe(0);
+    expect(onProgress.mock.calls).toEqual([[0]]);
+  });
+
+  it("propagates a local compression failure while drawing the next band", async () => {
+    const failure = new Error("PNG compression failed");
+    vi.stubGlobal("CompressionStream", undefined);
+    vi.spyOn(Deflate.prototype, "push").mockImplementationOnce(() => {
+      throw failure;
+    });
+    // Force a yield between tiles so the rejection cannot go unobserved.
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => (now += 20));
+    const canvas = document.createElement("canvas");
+    await expect(
+      exportScene({
+        type: "png",
+        data: {
+          elements: [
+            API.createElement({ type: "rectangle", width: 17000, height: 100 }),
+          ],
+        },
+        config: {
+          signal: new AbortController().signal,
+          environment: { createCanvas: () => canvas },
+        },
+      }),
+    ).rejects.toBe(failure);
+    expect(canvas.width).toBe(0);
+  });
+
+  it("stops an export waiting for image decode before allocating the tile canvas", async () => {
+    const controller = new AbortController();
+    const image = new Image();
+    const createImage = vi.fn(() => image);
+    const createCanvas = vi.fn(() => document.createElement("canvas"));
+    const element = API.createElement({
+      type: "image",
+      fileId: "pending",
+      status: "saved",
+      width: 17000,
+      height: 10,
+    });
+    const exportPromise = exportScene({
+      type: "png",
+      data: {
+        elements: [element],
+        files: {
+          pending: {
+            id: element.fileId!,
+            mimeType: MIME_TYPES.png,
+            dataURL: "data:image/png;base64," as BinaryFiles[string]["dataURL"],
+            created: 1,
+          },
+        },
+      },
+      config: {
+        signal: controller.signal,
+        environment: { createImage, createCanvas },
+      },
+    });
+    const rejects = expect(exportPromise).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    await vi.waitFor(() => expect(createImage).toHaveBeenCalledTimes(1));
+    controller.abort();
+    await rejects;
+    expect(image.hasAttribute("src")).toBe(false);
+    expect(createCanvas).not.toHaveBeenCalled();
+  });
+
+  it("allows cancellation after the final band but before embedding the scene", async () => {
+    const controller = new AbortController();
+    const embed = vi.spyOn(image, "encodePngMetadata");
+    await expect(
+      exportScene({
+        type: "png",
+        data: { elements: [API.createElement({ type: "rectangle" })] },
+        config: {
+          signal: controller.signal,
+          embedScene: true,
+          onProgress: (progress) => {
+            if (progress === 1) {
+              setTimeout(() => controller.abort(), 0);
+            }
+          },
+        },
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(embed).not.toHaveBeenCalled();
   });
 
   it("limits clipboard bitmaps after scale and rounding, including very long drawings", () => {

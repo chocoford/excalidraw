@@ -166,16 +166,30 @@ const createWorker = async (ownerWindow: OwnerWindow) => {
 /** Resolves to null if the band couldn't be compressed. */
 type Compress = (band: PngBand) => Promise<CompressedBand | null>;
 
-const compressInWorker =
-  (ownerWindow: OwnerWindow, worker: Worker): Compress =>
-  (band) =>
+const compressInWorker = (
+  ownerWindow: OwnerWindow,
+  worker: Worker,
+  signal?: AbortSignal,
+) => {
+  let cancelPending: (() => void) | undefined;
+  const compress: Compress = (band) =>
     new Promise((resolve) => {
+      if (signal?.aborted) {
+        resolve(null);
+        return;
+      }
       // A host can swallow a blocked worker load without an error event.
-      const timeout = ownerWindow.setTimeout(() => settle(null), 10000);
+      const abort = () => settle(null);
+      const timeout = ownerWindow.setTimeout(abort, 10000);
       const settle = (result: CompressedBand | null) => {
         ownerWindow.clearTimeout(timeout);
+        signal?.removeEventListener("abort", abort);
+        worker.onmessage = worker.onerror = worker.onmessageerror = null;
+        cancelPending = undefined;
         resolve(result);
       };
+      cancelPending = abort;
+      signal?.addEventListener("abort", abort, { once: true });
       worker.onmessage = (event: MessageEvent<CompressedBand | null>) =>
         settle(event.data);
       worker.onerror = worker.onmessageerror = () => settle(null);
@@ -185,6 +199,8 @@ const compressInWorker =
         settle(null);
       }
     });
+  return { compress, stop: () => cancelPending?.() };
+};
 
 const compressLocally = (ownerWindow?: OwnerWindow | null): Compress => {
   const encoder = new Deflate({ level: 1, chunkSize: 256 * 1024 });
@@ -211,18 +227,22 @@ export const renderTiledPng = async ({
   height,
   onProgress,
   allowLargeScene,
+  signal,
 }: {
   scene: StaticSceneRenderConfig;
   width: number;
   height: number;
   onProgress?: (fraction: number) => void;
   allowLargeScene?: boolean;
+  signal?: AbortSignal;
 }) => {
+  signal?.throwIfAborted();
   if (!isPngSizeSupported(width, height, scene.scale, allowLargeScene)) {
     throw new CanvasError("Error: Canvas too big", "CANVAS_POSSIBLY_TOO_BIG");
   }
 
   onProgress?.(0);
+  signal?.throwIfAborted();
   const { canvas, appState, scale } = scene;
   const ownerWindow = canvas.ownerDocument?.defaultView;
   const tileWidth = Math.min(width, TILE_SIZE);
@@ -254,6 +274,7 @@ export const renderTiledPng = async ({
   canvas.height = bandHeight + BLEED * 2;
   const context = canvas.getContext("2d");
   if (!context) {
+    canvas.width = canvas.height = 0;
     throw new CanvasError();
   }
 
@@ -335,6 +356,7 @@ export const renderTiledPng = async ({
     decodedBytes.forEach((bytes) => (total += bytes));
     let pausedAt = ownerWindow?.performance.now() ?? 0;
     for (const { element, image } of band) {
+      signal?.throwIfAborted();
       const size = image?.copy;
       if (!size) {
         continue;
@@ -354,14 +376,15 @@ export const renderTiledPng = async ({
       } else {
         image.copy = null;
       }
-      // Decoding can take a while, also for a copy which failed. Let the page
-      // respond in between, unless it's hidden, where timers are throttled.
+      // Yield between decodes. In hidden pages, do so only when cancellation
+      // is enabled, since timers there can be throttled.
       if (
         ownerWindow &&
-        !ownerWindow.document.hidden &&
+        (signal || !ownerWindow.document.hidden) &&
         ownerWindow.performance.now() - pausedAt >= 10
       ) {
         await new Promise((resolve) => ownerWindow.setTimeout(resolve, 0));
+        signal?.throwIfAborted();
         pausedAt = ownerWindow.performance.now();
         // The caller can stop the export from here, by throwing.
         onProgress?.(encodedRows / height);
@@ -380,6 +403,7 @@ export const renderTiledPng = async ({
 
   const columns = Math.ceil(width / tileWidth);
   const drawBand = async (y: number, buffer: ArrayBuffer): Promise<PngBand> => {
+    signal?.throwIfAborted();
     const h = Math.min(bandHeight, height - y);
     const rows = new Uint8Array(buffer, 0, h * stride);
     const band = bounds.filter((box) => box.top <= y + h && box.bottom >= y);
@@ -387,7 +411,17 @@ export const renderTiledPng = async ({
     // Every other band goes right to left, starting with the images the
     // browser decoded last. It's more likely to still have those.
     const reverse = (y / bandHeight) % 2 === 1;
+    let pausedAt = signal ? ownerWindow?.performance.now() ?? 0 : 0;
     for (let column = 0; column < columns; column++) {
+      if (
+        signal &&
+        ownerWindow &&
+        ownerWindow.performance.now() - pausedAt >= 10
+      ) {
+        await new Promise((resolve) => ownerWindow.setTimeout(resolve, 0));
+        pausedAt = ownerWindow.performance.now();
+      }
+      signal?.throwIfAborted();
       const x = (reverse ? columns - 1 - column : column) * tileWidth;
       const w = Math.min(tileWidth, width - x);
       tile.x = x - BLEED;
@@ -444,11 +478,21 @@ export const renderTiledPng = async ({
     let band = await drawBand(0, new ArrayBuffer(bandSize));
     let spare = new ArrayBuffer(bandSize);
     for (let y = bandHeight; ; y += bandHeight) {
+      signal?.throwIfAborted();
       // Overlap drawing and compression, but never queue raw bands. We get
-      // the previous buffer back for the following draw.
-      const pending = compress(band);
+      // the previous buffer back for the following draw. Observe compression
+      // errors immediately in case the next draw yields or aborts.
+      const pending = compress(band).then(
+        (result) => ({ result }),
+        (error: unknown) => ({ error }),
+      );
       const next = band.last ? null : await drawBand(y, spare);
-      const result = await pending;
+      const compressed = await pending;
+      signal?.throwIfAborted();
+      if ("error" in compressed) {
+        throw compressed.error;
+      }
+      const { result } = compressed;
       if (!result) {
         return null;
       }
@@ -461,6 +505,7 @@ export const renderTiledPng = async ({
       if (y > encodedRows) {
         encodedRows = Math.min(y, height);
         onProgress?.(encodedRows / height);
+        signal?.throwIfAborted();
       }
       if (!next) {
         return parts;
@@ -472,9 +517,13 @@ export const renderTiledPng = async ({
 
   const encodeInWorker = async () => {
     const worker = ownerWindow && (await createWorker(ownerWindow));
+    const compressor =
+      ownerWindow && worker && compressInWorker(ownerWindow, worker, signal);
     try {
-      return worker && (await encode(compressInWorker(ownerWindow, worker)));
+      signal?.throwIfAborted();
+      return compressor && (await encode(compressor.compress));
     } finally {
+      compressor?.stop();
       worker?.terminate();
     }
   };
@@ -483,8 +532,9 @@ export const renderTiledPng = async ({
     // If the worker was blocked or failed partway through, start a new
     // stream from the first row. Never mix output from the two encoders.
     // Copies of images are kept, to be drawn from again.
-    const parts =
-      (await encodeInWorker()) ?? (await encode(compressLocally(ownerWindow)));
+    const workerParts = await encodeInWorker();
+    signal?.throwIfAborted();
+    const parts = workerParts ?? (await encode(compressLocally(ownerWindow)));
     return new BlobConstructor(
       [...pngHeader(width, height, channels), ...parts!, pngEnd],
       {
