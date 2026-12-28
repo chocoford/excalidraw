@@ -523,3 +523,9 @@ Uses browser native PDF rendering with **zero external dependencies**.
 - Keep the Native Mermaid and Sloppy dependencies alongside the updated username generator in `excalidraw-app/package.json` near line 35. The lockfile retains the fork's dependency graph and PWA exclusions.
 - Preserve camera metadata in SVG and in the upstream tiled PNG path. See `packages/excalidraw/tests/export.test.tsx` near line 188 and `packages/excalidraw/tests/scene/tiledPng.test.ts` near line 565. Background exports check the original scene before updating its file handle in `packages/excalidraw/components/App.tsx` near line 2974. Native file application near line 11640 resets that scene and acknowledges the host.
 - Keep focus and timers in the dialog's owning document and window in `packages/excalidraw/components/Dialog.tsx` near line 55, including when the editor is embedded in another window.
+
+### Upstream sync, 2026-12-28
+
+- Integrate three upstream commits from `9743fa54f..65d0ecd90` through origin master `b5ab810f1`. The range isolates generated iframe content, smooths the lasso outline, and avoids static canvas redraws while drawing a new line.
+- Keep Native PDF rendering and iOS interaction in `packages/excalidraw/components/App.tsx` near line 2096. Generated content uses the upstream sandbox and policy in the same render block. Regular approved embeds retain their own rendering path. The PDF regression is in `packages/excalidraw/tests/embeddable.test.tsx` near line 342.
+- Keep Native zoom rendering and tiled PNG export alongside the upstream drawing changes. See `packages/excalidraw/components/canvases/StaticCanvas.tsx` near line 121 and `excalidraw-app/excalidrawZ/nativePngExport.ts` near line 96. Native file application and acknowledgement remain in `packages/excalidraw/components/App.tsx` near line 11779.
