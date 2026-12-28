@@ -177,7 +177,6 @@ const getRelevantAppStateProps = (appState: AppState): StaticCanvasAppState => {
     editingGroupId: appState.editingGroupId,
     currentHoveredFontFamily: appState.currentHoveredFontFamily,
     croppingElementId: appState.croppingElementId,
-    suggestedBinding: appState.suggestedBinding,
   };
 
   return relevantAppStateProps;
